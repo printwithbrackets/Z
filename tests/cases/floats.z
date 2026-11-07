@@ -6,6 +6,14 @@ float add3(float a, float b, float c) { return a + b + c; }
 int mixed(int n, float f) { return n + (int)f; }
 float recip(float x) { return 1.0 / x; }
 
+/* A captured float parameter is boxed like any other, and the box holds a
+ * binary64. Reading it back at the declared width would read half of the
+ * mantissa; this is here so that stays right. */
+closure(float) -> float captureFloat(float base) {
+    float step = 0.25;
+    return (float x) => x + step + base;
+}
+
 struct Vec {
     float x;
     float y;
@@ -155,5 +163,9 @@ int main() {
         h = h + 1.0 / (float)i;
     }
     Console.WriteLog(h);
+
+    // A float parameter captured by a closure, alongside a captured local.
+    var capf = captureFloat(0.5);
+    Console.WriteLog(capf(1.0));
     return 0;
 }

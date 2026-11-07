@@ -364,8 +364,8 @@ static int dbg_type_of(Type *t) {
         return 2;
     if (is_kind(t, TK_STRING))
         return 3;
-    if (is_kind(t, TK_F64))
-        return 5;
+    if (type_is_float(t))
+        return 5; /* reported as a double; the debug info is not the ABI */
     if (is_kind(t, TK_PTR))
         return 4;
     if (is_kind(t, TK_VOID))
@@ -843,13 +843,33 @@ static void emit_function(CG *cg, Stmt *fn) {
          * The result buffer and a float do not change the argument, they only
          * change which registers are named. */
         for (int i = 0; i < fn->nparams; i++) {
-            if (is_kind(fn->params[i]->type, TK_F64) && aa.reg[i] != NULL) {
-                buf_printf(cg->out, "  movsd QWORD PTR [rbp - %d], %s\n", fn->params[i]->slot,
-                           aa.reg[i]);
+            Type *pt = fn->params[i]->type;
+            if (type_is_float(pt) && aa.reg[i] != NULL) {
+                if (type_is_f32(pt))
+                    buf_printf(cg->out, "  cvtsd2ss xmm2, %s\n  movss DWORD PTR [rbp - %d], xmm2\n",
+                               aa.reg[i], fn->params[i]->slot);
+                else
+                    buf_printf(cg->out, "  movsd QWORD PTR [rbp - %d], %s\n",
+                               fn->params[i]->slot, aa.reg[i]);
             } else if (aa.reg[i] == NULL) {
-                buf_printf(cg->out, "  mov r11, QWORD PTR [rbp + %d]\n",
-                           16 + 8 * npool_used + aa.soff[i]);
-                buf_printf(cg->out, "  mov QWORD PTR [rbp - %d], r11\n", fn->params[i]->slot);
+                if (type_is_float(pt)) {
+                    /* A float past its register cap is still an eight-byte
+                     * binary64 in the caller's stack slot, because that is the
+                     * convention every float is passed under. Narrow it on the
+                     * way into an f32 parameter's four-byte slot. */
+                    buf_printf(cg->out, "  movsd xmm2, QWORD PTR [rbp + %d]\n",
+                               16 + 8 * npool_used + aa.soff[i]);
+                    if (type_is_f32(pt))
+                        buf_printf(cg->out, "  cvtsd2ss xmm2, xmm2\n  movss DWORD PTR [rbp - %d], xmm2\n",
+                                   fn->params[i]->slot);
+                    else
+                        buf_printf(cg->out, "  movsd QWORD PTR [rbp - %d], xmm2\n",
+                                   fn->params[i]->slot);
+                } else {
+                    buf_printf(cg->out, "  mov r11, QWORD PTR [rbp + %d]\n",
+                               16 + 8 * npool_used + aa.soff[i]);
+                    buf_printf(cg->out, "  mov QWORD PTR [rbp - %d], r11\n", fn->params[i]->slot);
+                }
             } else {
                 buf_printf(cg->out, "  mov QWORD PTR [rbp - %d], %s\n", fn->params[i]->slot,
                            aa.reg[i]);
@@ -857,18 +877,37 @@ static void emit_function(CG *cg, Stmt *fn) {
         }
         for (int i = 0; i < fn->nparams; i++) {
             /* A captured parameter: the slot must hold the box, not the value, or
-             * a closure reading the environment would find an integer where it
+             * a closure reading the environment would find a number where it
              * expects a pointer. Reading the spilled slot rather than the incoming
-             * register is also what lets this be a second pass at all.
-             *
-             * The selection matches the one pass this replaced, branch for branch:
-             * a float was stored raw there too, and a parameter that arrived on the
-             * stack rather than in a register was never boxed. Which parameters are
-             * boxed is a separate question from spilling them safely. */
+             * register is also what lets this be a second pass at all: the first
+             * pass has already put the value there whichever register or stack
+             * slot it arrived in. */
             if (!fn->params[i]->boxed)
                 continue;
-            if (is_kind(fn->params[i]->type, TK_F64))
+            /* A float box holds a binary64 -- rounded to f32 for an f32
+             * parameter -- so it is read back at the width the slot says and
+             * widened to the double z_box_f takes.
+             *
+             * This arm used to be `continue`, on the reasoning that a float was
+             * "stored raw there too". That left the parameter's bits in the slot
+             * and the closure treated them as a box pointer: a captured `float`
+             * parameter crashed the moment the lambda dereferenced 0.25 as an
+             * address. The value belongs in xmm0, because that is where the
+             * System V ABI passes z_box_f's argument -- moving it to rdi leaves
+             * the callee reading an unrelated xmm0. */
+            Type *pt = fn->params[i]->type;
+            if (type_is_float(pt)) {
+                if (type_is_f32(pt))
+                    buf_printf(cg->out,
+                               "  movss %s, DWORD PTR [rbp - %d]\n  cvtss2sd %s, %s\n", XMM_ACC,
+                               fn->params[i]->slot, XMM_ACC, XMM_ACC);
+                else
+                    buf_printf(cg->out, "  movsd %s, QWORD PTR [rbp - %d]\n", XMM_ACC,
+                               fn->params[i]->slot);
+                buf_printf(cg->out, "  movq rdi, %s\n  call z_box_f\n", XMM_ACC);
+                buf_printf(cg->out, "  mov QWORD PTR [rbp - %d], rax\n", fn->params[i]->slot);
                 continue;
+            }
             if (aa.reg[i] == NULL)
                 continue;
             buf_printf(cg->out, "  mov rdi, QWORD PTR [rbp - %d]\n", fn->params[i]->slot);

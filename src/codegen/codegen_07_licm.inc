@@ -415,8 +415,10 @@ static void gen_stmt_body(CG *cg, Stmt *s) {
                  * initializer, put it in a fresh heap cell, and leave the cell's
                  * address in the slot. The closure's environment is built from
                  * these same pointers, so both sides name one value. */
-                if (is_kind(s->type, TK_F64)) {
+                if (type_is_float(s->type)) {
                     gen_float(cg, s->init);
+                    if (type_is_f32(s->type))
+                        round_f32(cg);
                     buf_printf(cg->out, "  movq rdi, %s\n  call z_box_f\n", XMM_ACC);
                 } else if (is_aggregate(s->type)) {
                     /* A struct gets a cell of its own size, written in place. */
@@ -435,11 +437,12 @@ static void gen_stmt_body(CG *cg, Stmt *s) {
                 buf_printf(cg->out, "  mov QWORD PTR [rbp - %d], rax\n", s->slot);
                 break;
             }
-            if (is_kind(s->type, TK_F64)) {
+            if (type_is_float(s->type)) {
                 /* A float stays in the frame (see LocalInfo.is_float), so the
-                 * store is a movsd of the value the initializer left in xmm0. */
+                 * store writes the value the initializer left in xmm0, in the
+                 * width the type says. */
                 gen_float(cg, s->init);
-                buf_printf(cg->out, "  movsd QWORD PTR [rbp - %d], %s\n", s->slot, XMM_ACC);
+                store_float_slot(cg, s->type, s->slot);
                 break;
             }
             gen_expr(cg, s->init);
@@ -479,6 +482,12 @@ static void gen_stmt_body(CG *cg, Stmt *s) {
         int saved_pins = cg->npinned;
         if (s->expr != NULL) {
             gen_expr(cg, s->expr);
+            /* A function returning f32 hands back a binary64 in xmm0, but it
+             * must be a binary64 that is exactly an f32. Usually the expression
+             * already rounded; this catches the paths that did not, such as a
+             * value read from an eight-byte box. */
+            if (type_is_f32(s->expr->type) && !cg->cur_ret_struct)
+                round_f32(cg);
             /* A struct return is already in the caller's buffer by then, so only
              * a value still in rax needs somewhere to survive the calls. */
             if (s->ret_drops != NULL && !cg->cur_ret_struct) {

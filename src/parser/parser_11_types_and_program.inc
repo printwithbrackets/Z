@@ -500,6 +500,11 @@ static Stmt *parse_stmt(Parser *p) {
              * result as fresh. */
             s->expr = own_string_copy(p, s->expr);
             s->expr = claim_string_value(s->expr);
+            /* The return value follows the same implicit conversions an
+             * assignment does: an int widens to a float, and an unsuffixed
+             * float literal rounds into an f32. */
+            if (!is_unk(p->cur_ret))
+                s->expr = coerce_value(p, p->cur_ret, s->expr, start);
             if (!is_unk(s->expr->type) && !is_unk(p->cur_ret) &&
                 !type_equals(s->expr->type, p->cur_ret)) {
                 diag_error(start, "cannot return '%s' from function returning '%s'",

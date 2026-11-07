@@ -15,6 +15,7 @@ typedef enum {
     T_KW_INT,
     T_KW_BOOL,
     T_KW_FLOAT,
+    T_KW_F32,
     T_KW_STRING,
     T_KW_VOID,
 

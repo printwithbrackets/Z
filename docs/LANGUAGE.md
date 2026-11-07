@@ -448,7 +448,7 @@ Console.WriteLog(format("n = {}, sq = {}", n, n * n));    // n = 3, sq = 9
 **[new]** Keywords added: `auto`, `move`, `clone`, `namespace`, `pub`,
 `unsafe`, `thread`, `send`, `recv`, `Chan`, `Rc`, `Arc`, `Box`. `auto`, `move`
 and `namespace` are in the compiler now, the rest are not. **[now]** Kept:
-`int bool string float void var const new struct enum class match this if else
+`int bool string float f32 void var const new struct enum class match this if else
 while for foreach in return break continue true false null extern export virtual
 override fn method import`.
 
@@ -472,6 +472,7 @@ bounds-check message.
 | `int` | 64-bit signed integer | machine word in `rax` |
 | `bool` | `true` / `false` | 0 or 1 |
 | `float` | IEEE-754 binary64 | 8 bytes; C's `double` |
+| `f32` | IEEE-754 binary32 | 4 bytes; widened to binary64 in a register |
 | `string` | immutable bytes with a length | pointer to the bytes; `{ len, cap }` header at `ptr[-16]` |
 | `T*` | raw pointer to `T` | machine word; `unsafe` only in v2 |
 | `T&` | **[new]** a borrow of a `T` someone else owns | machine word; never stored |
@@ -490,10 +491,10 @@ single owning heap value. `Rc<T>` and `Arc<T>` are reference-counted handles,
 differing only in whether the count is atomic.
 
 Pointers, references and arrays compose (`int**`, `int*&`). Arithmetic
-(`+ - * /`) works on `int` and `float`; `%` is `int`-only. `+` concatenates
+(`+ - * /`) works on `int`, `float` and `f32`; `%` is `int`-only. `+` concatenates
 when either side is a `string` — **[cut]**, see `format` above. Comparisons
-yield `bool`. `&&`/`||`/`!` are `bool`-only and short-circuit; a `float` is not
-falsey, not even `0.0`.
+yield `bool`. `&&`/`||`/`!` are `bool`-only and short-circuit; a float, of
+either width, is not falsey, not even `0.0`.
 
 **[now]** `& | ^ ~ << >>` and their compound forms work on the full 64-bit `int`
 and wrap on overflow. Shift counts follow C. Division by zero traps.
@@ -507,6 +508,17 @@ arithmetic operation, which is the opposite of zero-cost.
 `int` is exactly representable as a binary64, so the conversion cannot lose
 anything. The reverse is never implicit: `(int)f` truncates toward zero, and
 assigning a `float` to an `int` is a compile error.
+
+**[now]** `f32` is the single-precision float. It widens to `float` implicitly
+(and `int` widens to `f32`), because both directions are lossless. Narrowing
+`float` to `f32` is never implicit and needs `(f32)x`, because it rounds. An
+unsuffixed float literal is the exception: `f32 x = 1.5;` rounds the literal to
+the nearest `f32`, and `x / 2.0` stays `f32` rather than promoting to `float`.
+When an `f32` and a computed `float` meet, the `float` wins. Arithmetic on `f32`
+rounds after every operation, so a chain gives the same answer as a sequence of
+single-precision operations. A value is stored in four bytes and widened to
+binary64 only while it is in a register. `extern` interop for `f32` is not
+implemented: a C function's `float` is still Z's `float` (`double`).
 
 ## Structs
 
@@ -627,7 +639,7 @@ varDecl     := ("var" | "auto") ["mut"] IDENT "=" expr ";"?   [new: mut]
              | type ["mut"] IDENT ("=" expr)? ";"?
 constDecl   := "const" type IDENT "=" expr ";"?
 nestedFunc  := (type IDENT | "fn" IDENT ["->" type]) "(" params? ")" block
-type        := ("int" | "bool" | "string" | "float") "*"* "&"? "[]"*
+type        := ("int" | "bool" | "string" | "float" | "f32") "*"* "&"? "[]"*
              | "Result" "<" type "," type ">"
              | "interface" IDENT "{" ifaceMember* "}"
              | ("fn" | "method" | "closure") "(" typeList? ")" "->" type

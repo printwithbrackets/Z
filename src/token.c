@@ -20,6 +20,8 @@ const char *token_kind_name(TokenKind kind) {
         return "'bool'";
     case T_KW_FLOAT:
         return "'float'";
+    case T_KW_F32:
+        return "'f32'";
     case T_KW_CLOSURE:
         return "'closure'";
     case T_KW_STRING:
