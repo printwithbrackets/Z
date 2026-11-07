@@ -13,7 +13,7 @@ assembly → native binary. It has a real type system, pointers, heap arrays,
 structs with methods and properties, `for`/`foreach` and the range-based `for`,
 enums with exhaustive pattern matching, monomorphized generics, `Vec`/`Map`/`Set`,
 classes with vtables, interfaces, a plain `malloc` allocator and a `free` to match
-it, IEEE-754 `float`, closures, nested functions, a standard library, warnings,
+it, IEEE-754 `float` and `f32`, closures, nested functions, a standard library, warnings,
 DWARF debug info, and a register-allocating, constant-folding, strength-reducing
 backend.
 
@@ -529,6 +529,14 @@ system assembler — we do not write an ELF encoder.
   Remaining: full three-address evaluation, which only shows up when an operand
   is itself a call — that still needs a temp, because its value has to exist
   before the operator can read it.
+- **`f32` (done):** IEEE-754 binary32. Four bytes in a local, field or array
+  element, widened to binary64 in an XMM register for computation, and rounded
+  back on every arithmetic operation and every store. `int` widens to `f32` and
+  `f32` widens to `float`; `float` narrows to `f32` only with `(f32)x`, except
+  that an unsuffixed literal beside an `f32` takes that width. The inliner
+  refuses float-returning functions of either width, for the same reason it
+  refuses `float`: the splice has no XMM result slot. `extern` interop is not
+  implemented for `f32`.
 - **M9 (done):** **`float`** — IEEE-754 binary64, in XMM registers. Literals
   (`1.5`, `1e3`, `2E-2`), arithmetic, IEEE-correct comparison (a NaN is false
   against everything, including itself), explicit casts, float parameters and
@@ -728,6 +736,14 @@ question is, because picking the wrong answer is the expensive way to find out.
 Recorded because each was invisible at the default optimization level, and
 `make test` only ran `-O1`:
 
+- **A `float` parameter captured by a closure was never boxed.** The pass that
+  moves captured parameters into heap cells skipped floating-point ones, leaving
+  the parameter's raw bits in the slot. The closure's environment then treated
+  those bits as a box pointer, so `var g = (float x) => x + base;` crashed as
+  soon as it read `base` — dereferencing `0.5` as an address. A captured `f32`
+  had the mirror problem: its box holds a rounded binary64, but the read went
+  through the four-byte f32 path and took the low half of the mantissa. Both are
+  fixed, and the box is read at its real width.
 - **LICM hoisted expressions out of the loop that varied them.** The pass was
   handed a loop's body but never its step, so an induction variable looked
   invariant and `p * 2` was computed once, before the loop, and reused for every

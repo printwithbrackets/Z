@@ -47,7 +47,7 @@ static void assign_args(Type **ptypes, int n, int hidden, ArgAssign *out) {
     int nint = hidden, nflt = 0, nstack = 0;
     for (int i = 0; i < n; i++) {
         out->soff[i] = -1;
-        if (is_kind(ptypes[i], TK_F64)) {
+        if (type_is_float(ptypes[i])) {
             if (nflt < Z_MAX_REG_FLT) {
                 out->reg[i] = XMM_ARG_REGS[nflt];
             } else {

@@ -14,6 +14,8 @@ void typectx_init(TypeCtx *ctx, Arena *arena) {
     ctx->t_bool->kind = TK_BOOL;
     ctx->t_f64 = arena_alloc(arena, sizeof(Type));
     ctx->t_f64->kind = TK_F64;
+    ctx->t_f32 = arena_alloc(arena, sizeof(Type));
+    ctx->t_f32->kind = TK_F32;
     ctx->t_string = arena_alloc(arena, sizeof(Type));
     ctx->t_string->kind = TK_STRING;
     ctx->t_any = arena_alloc(arena, sizeof(Type));
@@ -24,6 +26,7 @@ Type *type_void(TypeCtx *ctx) { return ctx->t_void; }
 Type *type_int(TypeCtx *ctx) { return ctx->t_int; }
 Type *type_bool(TypeCtx *ctx) { return ctx->t_bool; }
 Type *type_f64(TypeCtx *ctx) { return ctx->t_f64; }
+Type *type_f32(TypeCtx *ctx) { return ctx->t_f32; }
 Type *type_string(TypeCtx *ctx) { return ctx->t_string; }
 
 Type *type_any(TypeCtx *ctx) { return ctx->t_any; }
@@ -537,6 +540,12 @@ int type_size(Type *t) {
     case TK_IFACE:
         /* One pointer: to the { itab, receiver } cell. */
         return 8;
+    case TK_F32:
+        /* Four bytes of storage. A value is widened to binary64 in a register
+         * for every computation, but what is stored -- in a local, a field or an
+         * array element -- is four bytes. A temporary slot stays eight bytes
+         * because it holds the widened value. */
+        return 4;
     case TK_INT:
     case TK_BOOL:
     case TK_F64:
@@ -566,6 +575,8 @@ int type_align(Type *t) {
         return t->sdef->align;
     case TK_UNION:
         return t->udef->align;
+    case TK_F32:
+        return 4;
     case TK_VOID:
         return 1;
     default:
@@ -609,6 +620,7 @@ int type_equals(Type *a, Type *b) {
     case TK_INT:
     case TK_BOOL:
     case TK_F64:
+    case TK_F32:
     case TK_STRING:
     /* Unreachable: the `any` case is answered above, before the kinds are
      * compared. Listed so that adding a kind does not silently change what
@@ -644,29 +656,48 @@ int type_equals(Type *a, Type *b) {
 }
 
 int type_is_scalar(Type *t) {
-    /* A `float` is included: it is 8 bytes and occupies one slot, so everything
-     * that reasons about a scalar's size is right about it. What it is *not* is
-     * a general-purpose-register value, which is what type_is_float is for. */
-    return t->kind == TK_INT || t->kind == TK_BOOL || t->kind == TK_F64 || t->kind == TK_STRING ||
-           t->kind == TK_PTR;
+    /* Both float widths are included: each occupies one slot, so everything
+     * that reasons about a scalar's size is right about them. What they are
+     * *not* is a general-purpose-register value, which is what type_is_float is
+     * for. */
+    return t->kind == TK_INT || t->kind == TK_BOOL || t->kind == TK_F64 || t->kind == TK_F32 ||
+           t->kind == TK_STRING || t->kind == TK_PTR;
 }
 
-int type_is_float(Type *t) { return t != NULL && t->kind == TK_F64; }
+/* Both float widths are floats: they live in XMM registers, and every rule that
+ * asks "is this a float?" -- arithmetic, comparison, conversion, the inliner --
+ * wants the same answer for either. `type_is_f32` is the narrower question. */
+int type_is_float(Type *t) { return t != NULL && (t->kind == TK_F64 || t->kind == TK_F32); }
+
+int type_is_f32(Type *t) { return t != NULL && t->kind == TK_F32; }
 
 int type_is_callable(Type *t) {
     return t != NULL && (t->kind == TK_FNPTR || t->kind == TK_MPTR || t->kind == TK_CLOSURE);
 }
 
 int type_widens_to(Type *dst, Type *src) {
-    /* int -> float only. Every int is exactly representable as a binary64, so
-     * this cannot lose information, which is what makes it safe to do without
-     * being asked. The reverse truncates and rounds, so it is never implicit. */
-    return dst != NULL && src != NULL && dst->kind == TK_F64 && src->kind == TK_INT;
+    /* int -> float only, plus the one float widening that cannot lose
+     * information: f32 -> f64. Every int is exactly representable as a binary64,
+     * so that cannot lose information either, which is what makes both safe to
+     * do without being asked. The reverse truncates and rounds, so it is never
+     * implicit. */
+    if (dst == NULL || src == NULL)
+        return 0;
+    if (dst->kind == TK_F64)
+        return src->kind == TK_INT || src->kind == TK_F32;
+    if (dst->kind == TK_F32)
+        return src->kind == TK_INT;
+    return 0;
 }
 
 Type *type_arith_result(TypeCtx *ctx, Type *a, Type *b) {
-    if (type_is_float(a) || type_is_float(b))
+    /* The wider float wins, so f32 + f64 is f64 and f32 + int is f32. */
+    if (a != NULL && a->kind == TK_F64)
         return type_f64(ctx);
+    if (b != NULL && b->kind == TK_F64)
+        return type_f64(ctx);
+    if (type_is_f32(a) || type_is_f32(b))
+        return type_f32(ctx);
     return type_int(ctx);
 }
 
@@ -698,6 +729,9 @@ const char *type_name(TypeCtx *ctx, Type *t) {
         break;
     case TK_F64:
         snprintf(buf, sizeof bufs[0], "float");
+        break;
+    case TK_F32:
+        snprintf(buf, sizeof bufs[0], "f32");
         break;
     case TK_STRING:
         snprintf(buf, sizeof bufs[0], "string");

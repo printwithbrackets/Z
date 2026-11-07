@@ -59,6 +59,8 @@ static Type *base_type_from_token(Parser *p, TokenKind k) {
         return type_bool(p->ty);
     case T_KW_FLOAT:
         return type_f64(p->ty);
+    case T_KW_F32:
+        return type_f32(p->ty);
     case T_KW_STRING:
         return type_string(p->ty);
     case T_KW_VOID:
@@ -70,8 +72,9 @@ static Type *base_type_from_token(Parser *p, TokenKind k) {
 
 static int is_type_token(TokenKind k) {
     /* `fn` starts a function type, so anywhere a type may begin it counts. */
-    return k == T_KW_INT || k == T_KW_BOOL || k == T_KW_FLOAT || k == T_KW_STRING ||
-           k == T_KW_VOID || k == T_KW_FN || k == T_KW_METHOD || k == T_KW_CLOSURE;
+    return k == T_KW_INT || k == T_KW_BOOL || k == T_KW_FLOAT || k == T_KW_F32 ||
+           k == T_KW_STRING || k == T_KW_VOID || k == T_KW_FN || k == T_KW_METHOD ||
+           k == T_KW_CLOSURE;
 }
 
 /* Parses a type possibly followed by `*` stars and `[]` array suffixes.

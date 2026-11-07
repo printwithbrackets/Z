@@ -291,7 +291,7 @@ static int inlineable(Stmt *fn) {
      * rewritten `return e` takes the integer-assignment path and stores rax.
      * The caller then reads the unwritten slot. Refusing the splice keeps the
      * real call, which has the right calling convention. */
-    if (fn->ret_type != NULL && is_kind(fn->ret_type, TK_F64))
+    if (fn->ret_type != NULL && type_is_float(fn->ret_type))
         return 0;
     for (int i = 0; i < fn->nparams; i++) {
         Type *pt = fn->params[i]->type;

@@ -1,0 +1,136 @@
+// The f32 type: single-precision storage and arithmetic. A value is four bytes
+// in a local, a field or an array element, and is widened to binary64 while it
+// is computed. Every arithmetic operation rounds back to f32, and every store
+// rounds to f32, so the type means what it says rather than acting like a
+// second name for `float`.
+
+f32 half(f32 v) { return v / 2.0; }
+f32 addf(f32 a, f32 b) { return a + b; }
+f32 scale(f32 v, int n) { return v * n; }
+
+/* Captured f32 values are boxed. The box holds a rounded binary64, so reading
+ * it back must not take the four-byte path an ordinary f32 load uses. */
+f32 captureF32(f32 base) {
+    f32 step = 0.25;
+    var bump = (f32 x) => x + step + base;
+    return bump(1.0);
+}
+
+/* Assignment to a captured f32 from inside the lambda, including the compound
+ * form, goes through the same box. */
+f32 captureAssign() {
+    f32 acc = 0.0;
+    var add = (f32 x) => {
+        acc += x;
+        return acc;
+    };
+    add(0.25);
+    add(0.5);
+    return acc;
+}
+
+struct P2 {
+    f32 x;
+    f32 y;
+    f32 Sum() { return x + y; }
+}
+
+class FBox {
+    f32 v;
+    FBox(f32 x) { v = x; }
+    f32 Get() { return v; }
+    void Set(f32 x) { v = x; }
+}
+
+int main() {
+    // ---- arithmetic ------------------------------------------------------
+    f32 a = 1.5;
+    f32 b = 0.25;
+    Console.WriteLog(a + b);
+    Console.WriteLog(a - b);
+    Console.WriteLog(a * b);
+    Console.WriteLog(a / b);
+    Console.WriteLog(-a);
+    // An int operand widens to f32, and the result stays f32.
+    Console.WriteLog(a + 2);
+    Console.WriteLog(a * 3);
+    // A binary64 operand wins, so this one is computed as a `float`.
+    float d = 0.5;
+    Console.WriteLog(a + d);
+
+    // ---- comparison ------------------------------------------------------
+    Console.WriteLog(a > b);
+    Console.WriteLog(a == 1.5);
+    Console.WriteLog(a != b);
+    Console.WriteLog(a + b == 1.75);
+
+    // ---- conversion ------------------------------------------------------
+    Console.WriteLog((int)a);
+    Console.WriteLog((float)a);
+    Console.WriteLog((f32)3);
+    Console.WriteLog((f32)d);
+    // 16777217 is the first integer binary32 cannot represent, so the cast
+    // rounds it to 16777216.
+    f32 big = (f32)16777217.0;
+    Console.WriteLog((int)big);
+
+    // ---- compound assignment --------------------------------------------
+    f32 c = 1.0;
+    c += 0.5;
+    c *= 4.0;
+    c -= 1.0;
+    c /= 2.0;
+    Console.WriteLog(c);
+
+    // ---- calls: parameters and returns ----------------------------------
+    Console.WriteLog(half(a));
+    Console.WriteLog(addf(a, b));
+    Console.WriteLog(scale(a, 4));
+
+    // ---- struct fields and methods --------------------------------------
+    var p = new P2(1.25, 2.5);
+    Console.WriteLog(p.x);
+    Console.WriteLog(p.Sum());
+    p.y = 3.5;
+    Console.WriteLog(p.Sum());
+
+    // ---- class fields and methods ---------------------------------------
+    var box = new FBox(2.5);
+    Console.WriteLog(box.Get());
+    box.Set(4.25);
+    Console.WriteLog(box.Get());
+
+    // ---- arrays ----------------------------------------------------------
+    var arr = new f32[3];
+    arr[0] = 1.0;
+    arr[1] = 2.0;
+    arr[2] = 3.5;
+    Console.WriteLog(arr[0] + arr[1] + arr[2]);
+
+    // ---- precision -------------------------------------------------------
+    // Single precision rounds at every operation. 2^24 + 1 is not representable,
+    // so the addition comes back unchanged rather than in double precision.
+    f32 whole = 16777216;
+    Console.WriteLog((int)(whole + 1));
+    // 0.1 is not exact in either width, and the f32 nearest it differs from the
+    // binary64 nearest it. An unsuffixed literal beside an f32 rounds to f32,
+    // so the comparison is true; widening the f32 back to `float` is not equal
+    // to the binary64 literal.
+    f32 tenth = 0.1;
+    Console.WriteLog(tenth == 0.1);
+    Console.WriteLog((float)tenth == 0.1);
+    Console.WriteLog((float)(tenth + 0.2) == 0.3);
+    // One third rounds to f32, which is visibly not the binary64 value.
+    f32 x = 1.0;
+    f32 y = 3.0;
+    Console.WriteLog(x / y);
+    Console.WriteLog((float)(x / y) == 0.3333333333333333);
+
+    // ---- captures --------------------------------------------------------
+    // A captured f32 local and parameter, read back from their boxes.
+    Console.WriteLog(captureF32(0.5));
+    // A captured f32 assigned from inside the lambda, plain and compound.
+    Console.WriteLog(captureAssign());
+
+    return 0;
+}

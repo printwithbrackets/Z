@@ -305,6 +305,39 @@ static Expr *make_cvt(Parser *p, Type *to, Expr *e, Span span) {
     return c;
 }
 
+/* Coerces a value to `to` where the language allows it implicitly: the ordinary
+ * widening (int -> float, f32 -> f64) plus one literal-only narrowing. An
+ * unsuffixed float literal is binary64, but `f32 x = 1.5;` plainly means the f32
+ * nearest 1.5, and requiring `(f32)1.5` for every literal would make the type
+ * unusable. A computed binary64 value still needs an explicit cast, because that
+ * is where precision is actually lost. */
+static Expr *coerce_value(Parser *p, Type *to, Expr *e, Span span) {
+    if (e == NULL || to == NULL || is_unk(e->type) || type_equals(e->type, to))
+        return e;
+    if (type_widens_to(to, e->type))
+        return make_cvt(p, to, e, span);
+    if (type_is_f32(to) && is_kind(e->type, TK_F64) && e->kind == E_F64)
+        return make_cvt(p, to, e, span);
+    return e;
+}
+
+/* True for an unsuffixed float literal. A literal has no width the programmer
+ * chose -- it is written `1.5`, not `1.5f` or `1.5d` -- so it takes the width of
+ * whatever it meets: beside an f32 it rounds to f32, and on its own it is a
+ * `float`. This is what makes `f32 x = 1.5; x / 2.0` stay in single precision
+ * instead of promoting to double and refusing the return. */
+static int is_float_literal(Expr *e) {
+    return e != NULL && e->kind == E_F64 && is_kind(e->type, TK_F64);
+}
+
+/* The float width an expression pairing `a` and `b` computes at. A binary64
+ * operand wins unless it is a literal adapting to the other side's f32. */
+static Type *float_pair_type(Parser *p, Expr *a, Expr *b) {
+    int wide = (is_kind(a->type, TK_F64) && !(is_float_literal(a) && type_is_f32(b->type))) ||
+               (is_kind(b->type, TK_F64) && !(is_float_literal(b) && type_is_f32(a->type)));
+    return wide ? type_f64(p->ty) : type_f32(p->ty);
+}
+
 static Expr *make_binary(Parser *p, TokenKind op, Expr *lhs, Expr *rhs, Span span) {
     Expr *e = new_expr(p, E_BINARY, span);
     e->op = op;
@@ -373,9 +406,9 @@ static Expr *make_binary(Parser *p, TokenKind op, Expr *lhs, Expr *rhs, Span spa
     /* String concatenation: string+string, string+int, int+string. */
     if (op == T_PLUS && (is_kind(lhs->type, TK_STRING) || is_kind(rhs->type, TK_STRING))) {
         int lok = is_kind(lhs->type, TK_STRING) || is_kind(lhs->type, TK_INT) ||
-                  is_kind(lhs->type, TK_BOOL) || is_kind(lhs->type, TK_F64);
+                  is_kind(lhs->type, TK_BOOL) || type_is_float(lhs->type);
         int rok = is_kind(rhs->type, TK_STRING) || is_kind(rhs->type, TK_INT) ||
-                  is_kind(rhs->type, TK_BOOL) || is_kind(rhs->type, TK_F64);
+                  is_kind(rhs->type, TK_BOOL) || type_is_float(rhs->type);
         if (lok && rok) {
             e->type = type_string(p->ty);
             return e;
@@ -426,13 +459,18 @@ static Expr *make_binary(Parser *p, TokenKind op, Expr *lhs, Expr *rhs, Span spa
         int rok = is_kind(rhs->type, TK_INT) || is_kind(rhs->type, TK_BOOL) || rparam;
         /* Two floats compare in all six relational operators, and a float may be
          * compared with an int by widening the int -- so `x == 0` does not
-         * quietly mean "the integer zero" for a float x. */
-        if (is_kind(lhs->type, TK_F64) || is_kind(rhs->type, TK_F64)) {
+         * quietly mean "the integer zero" for a float x. The comparison runs in
+         * the wider of the two float widths, so a computed f64 beside an f32
+         * promotes to f64 while an unsuffixed literal adapts to the f32; an
+         * f32/int pair rounds the int to f32, matching what arithmetic between
+         * the same operands would produce. */
+        if (type_is_float(lhs->type) || type_is_float(rhs->type)) {
             if (!lparam && !rparam) {
-                if (!is_kind(lhs->type, TK_F64))
-                    lhs = make_cvt(p, type_f64(p->ty), lhs, span);
-                if (!is_kind(rhs->type, TK_F64))
-                    rhs = make_cvt(p, type_f64(p->ty), rhs, span);
+                Type *ct = float_pair_type(p, lhs, rhs);
+                if (!type_equals(lhs->type, ct))
+                    lhs = make_cvt(p, ct, lhs, span);
+                if (!type_equals(rhs->type, ct))
+                    rhs = make_cvt(p, ct, rhs, span);
                 e->lhs = lhs;
                 e->rhs = rhs;
                 e->type = type_bool(p->ty);
@@ -462,7 +500,7 @@ static Expr *make_binary(Parser *p, TokenKind op, Expr *lhs, Expr *rhs, Span spa
      * `%` is the exception: a non-integer has no remainder, so it stays
      * integer-only rather than quietly truncating. */
     {
-        int lf = is_kind(lhs->type, TK_F64), rf = is_kind(rhs->type, TK_F64);
+        int lf = type_is_float(lhs->type), rf = type_is_float(rhs->type);
         if ((lf || rf) && !lparam && !rparam) {
             int allowed = op == T_PLUS || op == T_MINUS || op == T_STAR || op == T_SLASH;
             if (!allowed) {
@@ -472,13 +510,17 @@ static Expr *make_binary(Parser *p, TokenKind op, Expr *lhs, Expr *rhs, Span spa
                 e->type = NULL;
                 return e;
             }
-            if (!lf)
-                lhs = make_cvt(p, type_f64(p->ty), lhs, span);
-            if (!rf)
-                rhs = make_cvt(p, type_f64(p->ty), rhs, span);
+            /* The wider float wins: f32+f64 is f64, f32+int is f32. Every
+             * operand is converted to that one type, so codegen sees a single
+             * float width per node. */
+            Type *rt = float_pair_type(p, lhs, rhs);
+            if (!type_equals(lhs->type, rt))
+                lhs = make_cvt(p, rt, lhs, span);
+            if (!type_equals(rhs->type, rt))
+                rhs = make_cvt(p, rt, rhs, span);
             e->lhs = lhs;
             e->rhs = rhs;
-            e->type = type_f64(p->ty);
+            e->type = rt;
             return e;
         }
     }

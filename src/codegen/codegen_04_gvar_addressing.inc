@@ -292,7 +292,7 @@ static void gen_int_literal(CG *cg, long long v) {
  * would read back a small integer as a denormal double. */
 static void gen_args_stage(CG *cg, Expr *e, int base) {
     for (int i = 0; i < e->nargs; i++) {
-        if (is_kind(e->args[i]->type, TK_F64)) {
+        if (type_is_float(e->args[i]->type)) {
             gen_float(cg, e->args[i]);
             store_temp_x(cg, base + i);
         } else {
@@ -337,7 +337,7 @@ static int is_drop_value_call(Expr *e) {
  * a user function's parameters are real types, and one whose parameter is
  * literally `any` is not writable. */
 static int is_holdf_call(Expr *e) {
-    return e->nargs == 1 && e->args[0] != NULL && is_kind(e->args[0]->type, TK_F64) &&
+    return e->nargs == 1 && e->args[0] != NULL && type_is_float(e->args[0]->type) &&
            strcmp(e->name, "z_hold") == 0;
 }
 
@@ -349,6 +349,7 @@ static const char *to_text_symbol(Type *t) {
     case TK_BOOL:
         return "z_bool_to_text";
     case TK_F64:
+    case TK_F32:
         return "z_float_to_text";
     case TK_VOID:
         return "z_void_to_text";
@@ -402,7 +403,7 @@ static void gen_to_text(CG *cg, Expr *e) {
         buf_printf(cg->out, "  call z_agg_to_text\n");
         return;
     }
-    if (is_kind(at, TK_F64)) {
+    if (type_is_float(at)) {
         gen_float(cg, e->args[0]);
         buf_printf(cg->out, "  call %s\n", to_text_symbol(at));
         return;
@@ -525,7 +526,7 @@ static void gen_call(CG *cg, Expr *e) {
      * A float is excluded because it is computed into the vector accumulator
      * rather than rax, and a struct-returning call because the hidden buffer has
      * already taken rdi. */
-    if (e->nargs == 1 && !sret && !is_kind(e->args[0]->type, TK_F64)) {
+    if (e->nargs == 1 && !sret && !type_is_float(e->args[0]->type)) {
         gen_expr(cg, e->args[0]);
         buf_printf(cg->out, "  mov %s, rax\n", ARG_REGS[0]);
         buf_printf(cg->out, "  call %s\n", e->is_extern ? e->name : z_sym(cg, e->name));
@@ -533,7 +534,7 @@ static void gen_call(CG *cg, Expr *e) {
         return;
     }
     for (int i = 0; i < e->nargs; i++) {
-        if (is_kind(e->args[i]->type, TK_F64)) {
+        if (type_is_float(e->args[i]->type)) {
             gen_float(cg, e->args[i]);
             store_temp_x(cg, base + i);
         } else {
