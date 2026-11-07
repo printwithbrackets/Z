@@ -1,0 +1,15 @@
+// Imported by ../float_inline_main.z.
+//
+// Both bodies compute their result into a local and return it, so the inliner
+// used to splice them through a hidden result slot. That slot had no LocalInfo
+// saying it was a float, so the rewritten return stored rax and the caller read
+// an unwritten xmm0 slot. The values here are not special; the shape is.
+float scale(float x) {
+    var y = x * 2.0;
+    return y;
+}
+
+float addOne(float x) {
+    var y = x + 1.0;
+    return y;
+}

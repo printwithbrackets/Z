@@ -286,6 +286,13 @@ static int inlineable(Stmt *fn) {
     if (fn->ret_type != NULL &&
         (is_kind(fn->ret_type, TK_STRUCT) || is_kind(fn->ret_type, TK_UNION)))
         return 0; /* a hidden result pointer the splice would have to rebuild */
+    /* A float result arrives in xmm0, but the splice's hidden result local is
+     * an ordinary frame slot with no LocalInfo saying it is a float, so the
+     * rewritten `return e` takes the integer-assignment path and stores rax.
+     * The caller then reads the unwritten slot. Refusing the splice keeps the
+     * real call, which has the right calling convention. */
+    if (fn->ret_type != NULL && is_kind(fn->ret_type, TK_F64))
+        return 0;
     for (int i = 0; i < fn->nparams; i++) {
         Type *pt = fn->params[i]->type;
         /* An aggregate parameter arrives as a *pointer* to the caller's value,
