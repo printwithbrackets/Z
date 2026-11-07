@@ -1668,6 +1668,7 @@ int main(int argc, char **argv) {
     static const char *modules[] = {
         "imports/import_main",
         "imports/alias_main",
+        "imports/float_inline_main",
         "project/project_main",
     };
     for (size_t i = 0; i < sizeof modules / sizeof modules[0]; i++) {
