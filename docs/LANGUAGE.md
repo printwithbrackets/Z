@@ -43,7 +43,7 @@ recorded because the reason is the design.
 | **The garbage collector** — slice 3 | A conservative mark-sweep collector cannot see a pointer held in a register the caller spilled, so it leaks; it cannot move an object, so it gives up compaction; and its pause time is a property of the program. RAII frees at a point the programmer wrote down, has no pause, and moves nothing. The cost is that a cycle leaks, and that is stated rather than hidden. |
 | **`this` extension methods** (`int Twice(this int n)`) — slice 3 | They make a bare call site's meaning depend on an invisible second program, and they are how a global namespace gets polluted. Free functions with an explicit first parameter say the same thing and can be found. |
 | **Properties** (`int X { get; set; }`) — slice 3 | A property is a method pair with a name that does not say which it is. v2 uses fields and methods, and `size()` rather than `length()` follows the same rule: a name says whether it is a field or a call. |
-| **Implicit conversions** except `int`→`float` | A conversion that happens without being written is one the reader has to know about to be sure of the program. The single widening is kept because it is lossless; nothing else is. |
+| **Implicit conversions** except the numeric widenings that cannot lose information — `int`→`float`, `int`→`f32`, `f32`→`float` | A conversion that happens without being written is one the reader has to know about to be sure of the program. The widenings kept are exactly the ones that lose nothing; every narrowing must be written out. |
 | **`T[]` as the only aggregate** — slice 3 | A fixed-length heap array with a length header, grown by hand, is one container out of many, and it is the one nobody wants. `Vec<T>` is the aggregate, and it is a value. |
 
 **What v2 keeps from v1, unchanged in spirit:** top-level statements, `var` and
@@ -502,12 +502,14 @@ and wrap on overflow. Shift counts follow C. Division by zero traps.
 time, unchanged from v1 — a run-time overflow check would cost a branch on every
 arithmetic operation, which is the opposite of zero-cost.
 
-### The one conversion Z performs on its own
+### The conversions Z performs on their own
 
-**[now]** `int` widens to `float` implicitly, and in no other direction. Every
-`int` is exactly representable as a binary64, so the conversion cannot lose
-anything. The reverse is never implicit: `(int)f` truncates toward zero, and
-assigning a `float` to an `int` is a compile error.
+**[now]** Three conversions are implicit, exactly the ones that cannot lose
+information: `int` widens to `float` (every `int` is exactly representable as a
+binary64), `int` widens to `f32`, and `f32` widens to `float` (an `f32` is
+exactly representable as a binary64). Every other
+direction, including each narrowing, needs an explicit cast: `(int)f` truncates
+toward zero, and assigning a `float` to an `int` is a compile error.
 
 **[now]** `f32` is the single-precision float. It widens to `float` implicitly
 (and `int` widens to `f32`), because both directions are lossless. Narrowing
@@ -769,7 +771,7 @@ is `g` or `l` and the type word is any type name the compiler knows:
 | written | declares |
 |---|---|
 | `gvar x = ...`, `gauto x = ...` | a global, type from the initializer |
-| `gint`, `lint`, `gbool`, `lbool`, `gstring`, `lstring`, `gfloat`, `lfloat` | a global or local of that type |
+| `gint`, `lint`, `gbool`, `lbool`, `gstring`, `lstring`, `gfloat`, `lfloat`, `gf32`, `lf32` | a global or local of that type |
 | `gFoo x = ...`, `lFoo x = ...` | a global or local of a class or struct `Foo` |
 
 This is one rule rather than a list of keywords, and that is what lets `gFoo`
@@ -1072,9 +1074,9 @@ turn of `1 << 30`. **[new]** `float` overloads of all of them are added, because
 a language with `float` and an integer-only `sqrt` makes everyone write the
 conversion by hand.
 
-**[now]** `Console.WriteLog` is a builtin, taking an `int`, `bool`, `float` or
-`string`. A float prints with `%g`, so `1.5` is `1.5` and `100.0` is `100`. This
-is the same formatting `format` uses, so the two never disagree.
+**[now]** `Console.WriteLog` is a builtin, taking an `int`, `bool`, `float`,
+`f32` or `string`. A float prints with `%g`, so `1.5` is `1.5` and `100.0` is
+`100`. This is the same formatting `format` uses, so the two never disagree.
 
 **[now]** **Surface names.** The spelling a program writes for a global is data
 rather than syntax, so two codebases can disagree about what their Z looks like.
@@ -1462,7 +1464,7 @@ Loop-invariant code motion shipped exactly that way once.
 The compiler in this repository implements v1 plus v2 slices 1 and 2 and part of
 slice 3. Specifically, all of the following is real and tested today, and stays:
 
-- top-level statements, `var`, `Console.WriteLog`, `int`/`bool`/`string`/`float`,
+- top-level statements, `var`, `Console.WriteLog`, `int`/`bool`/`string`/`float`/`f32`,
   and the three variable tiers -- `gvar` with its own storage, `lvar` beside a
   plain `var`, and `gvar(x)`/`var(x)`/`lvar(x)` to name one of them
   ([Three tiers of variable](#three-tiers-of-variable))

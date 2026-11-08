@@ -43,7 +43,7 @@ Console.WriteLog("Hello, world!");
 Hello, world!
 ```
 
-`Console.WriteLog` is a builtin that accepts `int`, `bool`, `float`, or
+`Console.WriteLog` is a builtin that accepts `int`, `bool`, `float`, `f32`, or
 `string`. Z has no bare `print`: see [Surface names](#surface-names) for
 why the name is a dotted one, and why that is a decision rather than an
 accident.
@@ -52,9 +52,9 @@ accident.
 
 ## 3. Variables and types
 
-Z has four built-in value types — `int` (64-bit signed), `bool`, `float`
-(IEEE-754 binary64), and `string` — plus the composite types you'll meet later
-(structs, classes, arrays, pointers).
+Z has five built-in value types — `int` (64-bit signed), `bool`, `float`
+(IEEE-754 binary64), `f32` (IEEE-754 binary32), and `string` — plus the
+composite types you'll meet later (structs, classes, arrays, pointers).
 
 Use `var` to let the type be inferred, or name the type explicitly:
 
@@ -63,7 +63,7 @@ var a = 42;          // int
 var b = 3.5;         // float
 ```
 
-Z has four types. Here are valid declarations:
+The built-in types. Here are valid declarations:
 
 ```csharp
 var count = 10;          // int
@@ -73,10 +73,15 @@ var name = "Zeta";       // string
 int explicit_int = 5;    // explicit type
 bool flag = false;
 float explicit = 2.5;
+f32 precise = 2.5;       // binary32: a literal beside an f32 adapts
 ```
 
 `float` is IEEE-754 binary64 -- the same 8-byte format C calls `double`. It is
 named `float` here to match C#, not because it is 32 bits.
+
+`f32` is the 4-byte IEEE-754 binary32. An unsuffixed float literal beside an
+`f32` takes that width, so `f32 x = 1.5;` needs no cast; a computed `float`
+narrows only with `(f32)x`.
 
 Every `var` binding must be initialized where it is declared.
 
@@ -142,9 +147,11 @@ Console.WriteLog(x + 2);        // 3.5   an int operand widens, and the result i
 Console.WriteLog("v = " + 1.5); // v = 1.5
 ```
 
-**The one conversion Z does on its own** is `int` to `float`. Every `int` is
-exactly representable as a float, so nothing is lost. The other direction is
-never implicit, because it does lose something:
+**The conversions Z does on its own** are the three widenings that lose
+nothing: `int` to `float`, `int` to `f32`, and `f32` to `float`. Every `int` is
+exactly representable as a float, and every `f32` as a binary64, so nothing is
+lost. Every other direction is never implicit, because narrowing does lose
+something:
 
 ```csharp
 var n = 0;
@@ -1060,8 +1067,8 @@ handles it once, at the end.
 `Ok(3)` cannot be written on its own — it does not say what the error type is. It
 takes that from where the value is going: a declared type, a `return`, or a
 parameter. Both sides of a `Result` must be one word (`int`, `bool`, `float`,
-`string`, or a pointer); a struct by value does not fit in one, and a pointer to
-it does.
+`f32`, `string`, or a pointer); a struct by value does not fit in one, and a
+pointer to it does.
 
 ### Interfaces
 
@@ -1631,7 +1638,7 @@ int main() {
 ```
 
 `gvar` and `lvar` are two spellings of one rule: a prefix and any type name, so
-`gint lint gbool lbool gstring lstring gfloat lfloat` all work, and so does
+`gint lint gbool lbool gstring lstring gfloat lfloat gf32 lf32` all work, and so does
 `gPoint` for a class you declared yourself.
 
 The other two declarations are hidden behind the priority rule, and the three
@@ -1923,6 +1930,9 @@ deliberately.
   infinity rather than trapping, and a NaN compares false against everything
   including itself, so `if (x != y)` is not a safe "are these the same value?"
   test. See section 3.
+- **`f32` is binary32**, four bytes of storage. It rounds after every arithmetic
+  operation, a literal beside it takes its width (`f32 x = 1.5;` needs no cast),
+  and when it meets a computed `float`, the `float` wins. See section 3.
 - **`sqrt`, `sin` and `cos` are integer built-ins.** They are *not* the
   floating-point functions of the same name: trig uses a full turn of
   `1 << 30` and Q30 results, and `sqrt` is an exact integer root. For a real
