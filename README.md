@@ -981,9 +981,10 @@ Recorded because each was invisible at the default optimization level, and
   "hello";` compiled, and reading `x` printed the string pointer's own bytes as an
   integer. The check an assignment has always made is now made here too, in the
   same order and with the same two exceptions: an int widens to a float because
-  that cannot lose a value, and a concrete value going to an interface boxes. So
-  `float f = 3` is `3`, and `int x = "hello"` is a `type_mismatch`.
-  `var_init` and `var_init_type` are the tests.
+  that cannot lose a value, and a concrete value going to an interface boxes.
+  (Two more lossless widenings — `int`→`f32` and `f32`→`float` — have since
+  joined that list.) So `float f = 3` is `3`, and `int x = "hello"` is a
+  `type_mismatch`. `var_init` and `var_init_type` are the tests.
 - **A string comparison in a condition compared pointers.** `gen_cond_branch`
   fast-paths a comparison of two pure operands into a raw integer `cmp` and a
   conditional jump, without asking what type it was comparing. The value path
