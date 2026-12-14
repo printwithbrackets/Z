@@ -62,8 +62,9 @@ int digits(int n) {
 // The declarations below live in `namespace math`, so they are spelled
 // `math.pi()`, `math.Matrix` and so on rather than occupying the global
 // namespace, which keeps a program free to define its own `e`, `pi` or
-// `det`. Internal references inside the namespace stay unqualified. The
-// integer helpers above (`factorial`, `is_prime`, `digits`) stay global.
+// `det`. Internal references stay inside the namespace, with `math.pi()`
+// qualified where a global `pi` could otherwise shadow it. The integer
+// helpers above (`factorial`, `is_prime`, `digits`) stay global.
 namespace math {
 
 // arrays
