@@ -387,6 +387,8 @@ int main(int argc, char **argv) {
         "collections2",
         "stdlib_sq",
         "stdlib_math",
+        "stdlib_math_ns",
+        "stdlib_math_matrix",
         "stdlib_str",
         "strcmp_cond",
         "frame_layout",
