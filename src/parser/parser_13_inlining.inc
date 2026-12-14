@@ -27,7 +27,10 @@
  *   - a struct-returning callee, whose result travels through a hidden pointer the
  *     splice would have to rebuild;
  *   - a callee whose address was taken with `&f`, since the value has to keep
- *     existing.
+ *     existing;
+ *   - a callee that writes one of its parameters, because substitution is
+ *     textual: the write would go through the argument expression and later
+ *     reads would still see the caller's original value.
  *
  * Growth is bounded three ways: a size budget on the body, a depth limit on
  * nesting, and a cap on the number of expansions in any one function. */
@@ -272,6 +275,61 @@ static int inline_env_bound_stmt(Stmt *s) {
     return 0;
 }
 
+/* Whether `slot` is one of the function's parameters. */
+static int inline_param_slot(Stmt *fn, int slot) {
+    for (int i = 0; i < fn->nparams; i++)
+        if (fn->params[i]->slot == slot)
+            return 1;
+    return 0;
+}
+
+/* Whether the body writes a parameter, directly or through its address.
+ *
+ * Substitution replaces every reference to a parameter with the caller's
+ * argument expression. That is sound only while the parameter is a constant as
+ * far as the body is concerned. Once the body assigns it, the assignment's left
+ * side would be the argument expression rather than a place, and every read
+ * after the assignment would still be the original argument. */
+static int inline_writes_param_stmt(Stmt *fn, Stmt *s);
+
+static int inline_writes_param_expr(Stmt *fn, Expr *e) {
+    if (e == NULL)
+        return 0;
+    if ((e->kind == E_ASSIGN || e->kind == E_POSTINC) && e->lhs != NULL && e->lhs->kind == E_VAR &&
+        inline_param_slot(fn, e->lhs->slot))
+        return 1;
+    if (e->kind == E_ADDR && e->lhs != NULL && e->lhs->kind == E_VAR &&
+        inline_param_slot(fn, e->lhs->slot))
+        return 1;
+    if (inline_writes_param_stmt(fn, e->try_drops))
+        return 1;
+    if (inline_writes_param_expr(fn, e->lhs) || inline_writes_param_expr(fn, e->rhs) ||
+        inline_writes_param_expr(fn, e->env))
+        return 1;
+    for (int i = 0; i < e->nargs; i++)
+        if (inline_writes_param_expr(fn, e->args[i]))
+            return 1;
+    for (int i = 0; i < e->narms; i++)
+        if (inline_writes_param_expr(fn, e->arms[i].body))
+            return 1;
+    return 0;
+}
+
+static int inline_writes_param_stmt(Stmt *fn, Stmt *s) {
+    if (s == NULL)
+        return 0;
+    if (inline_writes_param_expr(fn, s->init) || inline_writes_param_expr(fn, s->expr) ||
+        inline_writes_param_expr(fn, s->cond) || inline_writes_param_expr(fn, s->for_step))
+        return 1;
+    if (inline_writes_param_stmt(fn, s->for_init) || inline_writes_param_stmt(fn, s->body) ||
+        inline_writes_param_stmt(fn, s->orelse) || inline_writes_param_stmt(fn, s->ret_drops))
+        return 1;
+    for (int i = 0; i < s->nitems; i++)
+        if (inline_writes_param_stmt(fn, s->items[i]))
+            return 1;
+    return 0;
+}
+
 static int inlineable(Stmt *fn) {
     if (fn == NULL || fn->kind != S_FUNC || fn->fbody == NULL)
         return 0;
@@ -306,6 +364,8 @@ static int inlineable(Stmt *fn) {
         if (fn->params[i]->agg_param)
             return 0;
     }
+    if (inline_writes_param_stmt(fn, fn->fbody))
+        return 0; /* substitution cannot carry a write to a parameter */
     if (inline_env_bound_stmt(fn->fbody))
         return 0; /* a closure in it names the frame this body no longer has */
     if (inline_stmt_count(fn->fbody, INLINE_MAX_STMT + 1) > INLINE_MAX_STMT)
