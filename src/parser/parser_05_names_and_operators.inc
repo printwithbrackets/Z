@@ -819,12 +819,10 @@ static Expr *parse_expr(Parser *p) {
              * than a silent truncation. */
             if (type_is_float(lhs->type) &&
                 (bop == T_PLUS || bop == T_MINUS || bop == T_STAR || bop == T_SLASH)) {
-                if (!type_is_float(rhs->type) && !is_unk(rhs->type) &&
-                    !is_kind(rhs->type, TK_INT))
+                if (!type_is_float(rhs->type) && !is_unk(rhs->type) && !is_kind(rhs->type, TK_INT))
                     diag_error(span, "operator %s= requires 'float' or 'int' operands",
                                token_kind_name(bop));
-                else if (type_is_f32(lhs->type) && is_kind(rhs->type, TK_F64) &&
-                         rhs->kind != E_F64)
+                else if (type_is_f32(lhs->type) && is_kind(rhs->type, TK_F64) && rhs->kind != E_F64)
                     diag_error(span,
                                "cannot narrow 'float' to 'f32' in a compound assignment "
                                "without losing precision; write '(f32)' if that is what you want");
