@@ -1,0 +1,198 @@
+// The `namespace math` API in lib/math.z: arrays, scalars and statistics.
+// The integer helpers factorial/is_prime/digits stay global and are covered by
+// stdlib_math.z. Console prints floats with %g, so every expected value below
+// is the %g rendering of a hand-checked result.
+
+int e(int x) { return 1000 + x; }
+int pi(int x) { return 2000 + x; }
+int det(int x) { return 3000 + x; }
+int median(int x) { return 4000 + x; }
+
+float[] arrF2(float a, float b) {
+    var xs = new float[2];
+    xs[0] = a; xs[1] = b;
+    return xs;
+}
+float[] arrF3(float a, float b, float c) {
+    var xs = new float[3];
+    xs[0] = a; xs[1] = b; xs[2] = c;
+    return xs;
+}
+float[] arrF4(float a, float b, float c, float d) {
+    var xs = new float[4];
+    xs[0] = a; xs[1] = b; xs[2] = c; xs[3] = d;
+    return xs;
+}
+int[] arrI4(int a, int b, int c, int d) {
+    var xs = new int[4];
+    xs[0] = a; xs[1] = b; xs[2] = c; xs[3] = d;
+    return xs;
+}
+void showFloats(float[] xs) {
+    Console.WriteLog(xs.length);
+    for (var i = 0; i < xs.length; i++) { Console.WriteLog(xs[i]); }
+    return;
+}
+void showInts(int[] xs) {
+    Console.WriteLog(xs.length);
+    for (var i = 0; i < xs.length; i++) { Console.WriteLog(xs[i]); }
+    return;
+}
+
+int main() {
+    /* ---- namespace collision: globals e/pi/det/median coexist ---- */
+    Console.WriteLog(e(1));                       // 1001
+    Console.WriteLog(pi(2));                      // 2002
+    Console.WriteLog(det(3));                     // 3003
+    Console.WriteLog(median(4));                  // 4004
+    Console.WriteLog(math.e());                   // 2.71828
+    Console.WriteLog(math.pi());                  // 3.14159
+    Console.WriteLog(math.tau());                 // 6.28319
+    Console.WriteLog(math.deg2rad(180.0));        // 3.14159
+    Console.WriteLog(math.circleArea(1.0));       // 3.14159
+    Console.WriteLog(math.median(arrF3(5.0, 1.0, 3.0))); // 3
+
+    /* ---- arrays ---- */
+    showFloats(math.zeros(3));                    // 3, 0, 0, 0
+    showFloats(math.ones(3));                     // 3, 1, 1, 1
+    showFloats(math.filled(4, 2.5));              // 4, 2.5, 2.5, 2.5, 2.5
+
+    var ls0 = math.linspace(2.0, 9.0, 0);         // count clamps to 1: [2]
+    showFloats(ls0);
+    var ls1 = math.linspace(2.0, 9.0, 1);         // [2]
+    showFloats(ls1);
+    var ls5 = math.linspace(0.0, 1.0, 5);         // 0, .25, .5, .75, 1
+    showFloats(ls5);
+
+    showFloats(math.arange(1.0, 5.0, 1.0));       // 1, 2, 3, 4
+    showFloats(math.arange(5.0, 1.0, -1.0));      // 5, 4, 3, 2
+    showFloats(math.arange(0.0, 1.0, -1.0));      // wrong direction: empty
+    showFloats(math.arange(0.0, 1.0, 0.0));       // zero step: empty
+
+    showFloats(math.addFloats(arrF3(1.0, 2.0, 3.0), arrF3(10.0, 20.0, 30.0))); // 11, 22, 33
+    showFloats(math.subFloats(arrF3(5.0, 3.0, 1.0), arrF3(1.0, 2.0, 3.0)));    // 4, 1, -2
+    // shorter input truncates the result to length 2
+    showFloats(math.mulFloats(arrF3(2.0, 3.0, 4.0), arrF2(10.0, 20.0)));       // 20, 60
+    showFloats(math.scaleFloats(arrF3(1.0, -2.0, 0.5), 3.0));                  // 3, -6, 1.5
+
+    var orig = arrF3(7.0, 8.0, 9.0);
+    var copied = math.copyFloats(orig);
+    copied[0] = 99.0;
+    showFloats(copied);                           // 99, 8, 9
+    showFloats(orig);                             // 7, 8, 9 -- copy is independent
+
+    Console.WriteLog(math.argmax(arrF3(1.0, 9.0, 3.0))); // 1
+    Console.WriteLog(math.argmax(arrF3(5.0, 5.0, 1.0))); // 0 -- tie picks first
+    var emptyF = math.zeros(0);
+    Console.WriteLog(math.argmax(emptyF));        // -1
+
+    /* ---- scalars (pi/tau/e printed above under the collision checks) ---- */
+    Console.WriteLog(math.pi());                  // 3.14159
+    Console.WriteLog(math.tau());                 // 6.28319
+    Console.WriteLog(math.e());                   // 2.71828
+    Console.WriteLog(math.square(7));             // 49
+    Console.WriteLog(math.square(-3));            // 9
+    Console.WriteLog(math.cube(3));               // 27
+    Console.WriteLog(math.cube(-2));              // -8
+    Console.WriteLog(math.isEven(4));             // true
+    Console.WriteLog(math.isEven(3));             // false
+    Console.WriteLog(math.isOdd(3));              // true
+    Console.WriteLog(math.isOdd(4));              // false
+    Console.WriteLog(math.absDiff(3, 10));        // 7
+    Console.WriteLog(math.absDiff(-2, 2));        // 4
+    Console.WriteLog(math.sign(5));               // 1
+    Console.WriteLog(math.sign(0));               // 0
+    Console.WriteLog(math.sign(-9));              // -1
+    Console.WriteLog(math.minf(2.5, -1.5));       // -1.5
+    Console.WriteLog(math.maxf(2.5, -1.5));       // 2.5
+    Console.WriteLog(math.absf(-3.5));            // 3.5
+    Console.WriteLog(math.absf(2.0));             // 2
+    Console.WriteLog(math.clampf(5.0, 0.0, 10.0));   // 5
+    Console.WriteLog(math.clampf(-1.0, 0.0, 10.0));  // 0
+    Console.WriteLog(math.clampf(11.0, 0.0, 10.0));  // 10
+    Console.WriteLog(math.lerp(0.0, 10.0, 0.25));    // 2.5
+    Console.WriteLog(math.lerp(2.0, 4.0, 0.5));      // 3
+    Console.WriteLog(math.deg2rad(180.0));        // 3.14159
+    Console.WriteLog(math.deg2rad(0.0));          // 0
+    Console.WriteLog(math.rad2deg(math.pi()));    // 180
+    Console.WriteLog(math.rad2deg(0.0));          // 0
+    Console.WriteLog(math.sqrtf(0.0));            // 0
+    Console.WriteLog(math.sqrtf(16.0));           // 4
+    Console.WriteLog(math.sqrtf(2.0));            // 1.41421
+    Console.WriteLog(math.hypotenuse(3.0, 4.0));  // 5
+    Console.WriteLog(math.powi(2.0, 3));          // 8
+    Console.WriteLog(math.powi(5.0, 0));          // 1
+    Console.WriteLog(math.powi(2.0, -2));         // 0.25
+    Console.WriteLog(math.powi(2.0, -1));         // 0.5
+    Console.WriteLog(math.floori(2.7));           // 2
+    Console.WriteLog(math.floori(-2.3));          // -3
+    Console.WriteLog(math.floori(-2.0));          // -2
+    Console.WriteLog(math.ceili(2.3));            // 3
+    Console.WriteLog(math.ceili(-2.7));           // -2
+    Console.WriteLog(math.ceili(2.0));            // 2
+    Console.WriteLog(math.roundi(2.5));           // 3
+    Console.WriteLog(math.roundi(2.4));           // 2
+    Console.WriteLog(math.roundi(-2.5));          // -3
+    Console.WriteLog(math.roundi(-2.4));          // -2
+    Console.WriteLog(math.roundi(-2.6));          // -3
+    Console.WriteLog(math.circleArea(1.0));       // 3.14159
+    Console.WriteLog(math.circleArea(2.0));       // 12.5664
+    Console.WriteLog(math.circleCircumference(1.0)); // 6.28319
+    Console.WriteLog(math.circleCircumference(2.0)); // 12.5664
+    Console.WriteLog(math.sphereVolume(1.0));     // 4.18879
+
+    /* ---- statistics ---- */
+    var ints = arrI4(4, 1, 7, 2);
+    Console.WriteLog(math.sumInts(ints));         // 14
+    Console.WriteLog(math.meanInts(ints));        // 3.5
+    Console.WriteLog(math.minInt(ints));          // 1
+    Console.WriteLog(math.maxInt(ints));          // 7
+
+    Console.WriteLog(math.sumFloats(arrF3(1.0, 2.0, 3.0)));   // 6
+    Console.WriteLog(math.meanFloats(arrF3(2.0, 4.0, 6.0)));  // 4
+    Console.WriteLog(math.minFloat(arrF3(3.0, -1.0, 4.0)));   // -1
+    Console.WriteLog(math.maxFloat(arrF3(3.0, -1.0, 4.0)));   // 4
+    Console.WriteLog(math.rangeFloat(arrF3(3.0, -1.0, 4.0))); // 5
+
+    // population variance of [2,4,4,4,5,5,7,9]: mean 5, squared deviations
+    // sum to 32, variance 4, stddev 2.
+    var spread = new float[8];
+    spread[0] = 2.0; spread[1] = 4.0; spread[2] = 4.0; spread[3] = 4.0;
+    spread[4] = 5.0; spread[5] = 5.0; spread[6] = 7.0; spread[7] = 9.0;
+    Console.WriteLog(math.variance(spread));      // 4
+    Console.WriteLog(math.stddev(spread));        // 2
+
+    var sortableF = arrF3(3.0, 1.0, 2.0);
+    math.sortFloats(sortableF);
+    showFloats(sortableF);                        // 3, 1, 2, 3 -- sorted in place
+    var sortableI = arrI4(5, 2, 8, 1);
+    math.sortInts(sortableI);
+    showInts(sortableI);                          // 4, 1, 2, 5, 8 -- sorted in place
+
+    var medOdd = arrF3(9.0, 1.0, 5.0);
+    Console.WriteLog(math.median(medOdd));        // 5
+    showFloats(medOdd);                           // input order unchanged
+    var medEven = arrF4(10.0, 2.0, 8.0, 4.0);
+    Console.WriteLog(math.median(medEven));       // 6 -- (4 + 8) / 2
+    showFloats(medEven);                          // input order unchanged
+
+    Console.WriteLog(math.dotFloats(arrF3(1.0, 2.0, 3.0), arrF3(4.0, 5.0, 6.0))); // 32
+    Console.WriteLog(math.normFloats(arrF2(3.0, 4.0)));                            // 5
+
+    /* ---- empty-array statistics ---- */
+    var zn = 0;
+    var emptyI = new int[zn];
+    Console.WriteLog(math.sumInts(emptyI));       // 0
+    Console.WriteLog(math.sumFloats(emptyF));     // 0
+    Console.WriteLog(math.meanInts(emptyI));      // 0
+    Console.WriteLog(math.meanFloats(emptyF));    // 0
+    Console.WriteLog(math.minInt(emptyI));        // 0
+    Console.WriteLog(math.maxInt(emptyI));        // 0
+    Console.WriteLog(math.minFloat(emptyF));      // 0
+    Console.WriteLog(math.maxFloat(emptyF));      // 0
+    Console.WriteLog(math.rangeFloat(emptyF));    // 0
+    Console.WriteLog(math.variance(emptyF));      // 0
+    Console.WriteLog(math.stddev(emptyF));        // 0
+    Console.WriteLog(math.median(emptyF));        // 0
+    return 0;
+}
