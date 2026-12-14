@@ -1154,7 +1154,7 @@ import "lib/math.z";
 import "net.z" as net;
 
 int main() {
-    Console.WriteLog(triple(4));     // 12, from lib/math.z
+    Console.WriteLog(factorial(4));     // 24, from lib/math.z
     var l = new net.Lobby(3);        // the Lobby from net.z, qualified
     Console.WriteLog(net.PORT);      // a const, same dots
     return 0;
@@ -1208,7 +1208,7 @@ import "lib/math.z";
 import "lib/shapes.z";
 
 int main() {
-    Console.WriteLog(triple(4));     // 12, from lib/math.z
+    Console.WriteLog(factorial(4));     // 24, from lib/math.z
     return 0;
 }
 ```

@@ -2,12 +2,13 @@
  * rewrites.
  *
  * `pow`, `gcd` and `lcm` are builtins rather than members here, because they
- * lower to single runtime calls and need no Z at all. What is here is what
- * needs a loop but no container: factorials, primes, and digit counting.
+ * lower to single runtime calls and need no Z at all. The global helpers
+ * here are factorials, primes, and digit counting.
  *
- * Two things are deliberately not here. There is no `fib`: it is three lines
- * and every other program already defines one, so shipping it would collide
- * with the function it was meant to replace. And there is no sort, search or
+ * There is deliberately no `fib`: it is three lines and every other program
+ * already defines one, so shipping it would collide with the function it was
+ * meant to replace. Sorting over plain arrays lives in `namespace math`
+ * below as `sortFloats` and `sortInts`. There is still no sort, search or
  * reduction over `Vec<int>`: a free function naming `Vec<int>` breaks every
  * unit that declares its own `Vec`, of which the suite has two, because the
  * whole program shares one namespace. A generic `sort<T>` would compile but
