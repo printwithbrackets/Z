@@ -302,6 +302,14 @@ static void gen_expr_body(CG *cg, Expr *e) {
         gen_addr(cg, e);
         if (is_aggregate(e->type)) {
             /* A struct value is represented by its address. */
+        } else if ((e->lhs->kind == E_INDEX && is_kind(e->lhs->lhs->type, TK_STRING)) ||
+                   (is_kind(e->lhs->type, TK_PTR) && e->lhs->type->str_byte_ptr)) {
+            /* `*p` on a borrowed string byte is one byte, the same as an
+             * E_INDEX into a string. The general indirect load would read
+             * eight bytes and pick up the neighbours past the byte. A range-for
+             * over a string binds its loop variable to a pointer marked
+             * str_byte_ptr, which is how a plain `*b` reaches this case. */
+            buf_printf(cg->out, "  movzx eax, BYTE PTR [rax]\n");
         } else {
             load_indirect(cg);
         }
