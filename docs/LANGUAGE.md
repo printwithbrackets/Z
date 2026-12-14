@@ -1074,6 +1074,14 @@ turn of `1 << 30`. **[new]** `float` overloads of all of them are added, because
 a language with `float` and an integer-only `sqrt` makes everyone write the
 conversion by hand.
 
+**[now]** The standard library math helpers `factorial`, `is_prime` and
+`digits` stay global. The larger math set lives in `namespace math` in
+`lib/math.z` and is spelled `math.pi()`, `math.Matrix`, `math.Vec2` and so
+on. The README lists that surface by group under
+[standard library math](../README.md#standard-library-math), with the edge
+contracts for `linspace`, `arange`, the matrix solvers and the statistics
+helpers.
+
 **[now]** `Console.WriteLog` is a builtin, taking an `int`, `bool`, `float`,
 `f32` or `string`. A float prints with `%g`, so `1.5` is `1.5` and `100.0` is
 `100`. This is the same formatting `format` uses, so the two never disagree.
@@ -1484,9 +1492,7 @@ slice 3. Specifically, all of the following is real and tested today, and stays:
 - modules via `import`, `extern`/`export` C interop
 - the full optimizer ladder, DWARF, the diagnostics system with did-you-mean and
   three output formats
-- 285 checks in all — 132 golden, 89 diagnostic, and 64 runtime, interop, module,
-  warning, gate and driver tests — with `make test-all` green across four `-O`
-  levels
+- 291 checks in all, with `make test-all` green across four `-O` levels
 
 **Destructors, partially.** `~Type()` is parsed, registered, and expanded into
 calls at the end of a scope. What works, and is tested:
