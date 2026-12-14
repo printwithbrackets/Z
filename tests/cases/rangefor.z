@@ -51,6 +51,14 @@ int main() {
         Console.WriteLog(*b);
     }
 
+    // `*b` on a borrowed string byte must load exactly one byte. A wider load
+    // would read the neighbouring bytes and print a large number instead of the
+    // byte's value.
+    var s8 = "abcdefgh";
+    for (auto& b : s8) {
+        Console.WriteLog(*b);
+    }
+
     // A fixed array, which is the other thing that knows its own length.
     var a = new int[3];
     a[0] = 7;

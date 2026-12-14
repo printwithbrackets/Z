@@ -123,6 +123,11 @@ struct Type {
     Type **ptypes;
     int nparams;
     Type *ret;
+    /* Set on the pointer a `for (auto& b : s)` over a string binds the loop
+     * variable to. Dereferencing it reads one byte rather than eight, because
+     * the address it holds is a string element and the neighbours past it are
+     * other bytes. Ordinary `int*` values do not carry it. */
+    int str_byte_ptr;
 };
 
 /* Owns all Type/StructDef objects for one compilation (arena-backed). */

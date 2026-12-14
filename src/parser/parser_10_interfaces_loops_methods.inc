@@ -299,7 +299,15 @@ static Stmt *parse_range_for(Parser *p, Span start) {
      * `Console.WriteLog(x)` printed the element's location rather than the element, and
      * `x = 5` overwrote the location. The body then works through `*`, exactly
      * as a hand-written `var p = &v.data[i]` does. */
-    int elem_slot = declare_var(p, name, by_ref ? type_ptr(p->ty, cbase) : cbase);
+    /* The pointer type a by-reference element binds to. A string's element is a
+     * byte, so the pointer is marked and a dereference of it loads one byte. */
+    Type *ref_ty = NULL;
+    if (by_ref) {
+        ref_ty = type_ptr(p->ty, cbase);
+        if (is_str)
+            ref_ty->str_byte_ptr = 1;
+    }
+    int elem_slot = declare_var(p, name, by_ref ? ref_ty : cbase);
 
     Type *int_ty = type_int(p->ty);
 
@@ -405,8 +413,8 @@ static Stmt *parse_range_for(Parser *p, Span start) {
         place->type = cbase;
         Expr *addr = new_expr(p, E_ADDR, start);
         addr->lhs = place;
-        addr->type = type_ptr(p->ty, cbase);
-        elem_init->type = type_ptr(p->ty, cbase);
+        addr->type = ref_ty;
+        elem_init->type = ref_ty;
         elem_init->init = addr;
     } else if (by_ref) {
         /* A string's or an array's element is already an lvalue, so the
@@ -426,8 +434,8 @@ static Stmt *parse_range_for(Parser *p, Span start) {
         place->type = is_str ? int_ty : cbase;
         Expr *addr = new_expr(p, E_ADDR, start);
         addr->lhs = place;
-        addr->type = type_ptr(p->ty, is_str ? int_ty : cbase);
-        elem_init->type = type_ptr(p->ty, is_str ? int_ty : cbase);
+        addr->type = ref_ty;
+        elem_init->type = ref_ty;
         elem_init->init = addr;
     } else {
         elem_init->init = elem;
