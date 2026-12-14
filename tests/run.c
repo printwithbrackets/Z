@@ -99,6 +99,67 @@ static int run_cmd_capture(const char *cmd, char *out, int cap) {
     return (status >> 8) & 0xff;
 }
 
+/* `run_cmd_capture` with no fixed cap, for output whose size is a property of
+ * the program rather than of the harness.
+ *
+ * A `readelf --debug-dump=info` dump is the case in point: the embedded
+ * stdlib is spliced ahead of every unit, so the dump grows with the library
+ * and a local declared in the test program can sit past any buffer sized for
+ * the program alone. Truncating that dump at the old cap reported such a
+ * local missing when it was present, which is a failure about the harness
+ * rather than about the debug info. The buffer therefore doubles until the
+ * child closes its end of the pipe, and the caller owns the result and frees
+ * it, including on a nonzero or signal exit, which is reported exactly as
+ * `run_cmd_capture` reports it. On allocation failure the rest of the pipe is
+ * drained, `*outp` is left null and the caller sees -1, so nothing is hidden
+ * behind a partial capture. */
+static int run_cmd_capture_dyn(const char *cmd, char **outp) {
+    *outp = NULL;
+    FILE *p = popen(cmd, "r");
+    if (!p)
+        return -1;
+    size_t cap = 1 << 16, len = 0;
+    char *buf = malloc(cap);
+    if (buf == NULL) {
+        int c;
+        while ((c = fgetc(p)) != EOF)
+            ;
+        pclose(p);
+        return -1;
+    }
+    for (;;) {
+        if (len + 1 >= cap) {
+            size_t ncap = cap * 2;
+            char *nbuf = realloc(buf, ncap);
+            if (nbuf == NULL) {
+                free(buf);
+                int c;
+                while ((c = fgetc(p)) != EOF)
+                    ;
+                pclose(p);
+                return -1;
+            }
+            buf = nbuf;
+            cap = ncap;
+        }
+        size_t n = fread(buf + len, 1, cap - len - 1, p);
+        if (n == 0)
+            break;
+        len += n;
+    }
+    buf[len] = 0;
+    *outp = buf;
+    int status = pclose(p);
+    if (status == -1) {
+        free(buf);
+        *outp = NULL;
+        return -1;
+    }
+    if (WIFSIGNALED(status))
+        return 128 + WTERMSIG(status);
+    return (status >> 8) & 0xff;
+}
+
 /* Whether AddressSanitizer can be built into and run from a program here.
  *
  * Probed rather than assumed, because the leak cases are the only ones that need
@@ -778,20 +839,33 @@ int main(int argc, char **argv) {
             };
             int ok = 1;
             for (size_t i = 0; i < sizeof checks / sizeof(*checks); i++) {
-                char out[1 << 16];
+                char *out = NULL;
                 snprintf(cmd, sizeof cmd, "%s %s %s 2>&1", checks[i].reader, checks[i].args,
                          test_dbg);
-                run_cmd_capture(cmd, out, sizeof out);
-                if (!strstr(out, checks[i].must_contain)) {
+                /* Dynamic for the same reason as the local check below: the
+                 * info dump is larger than any fixed buffer the harness used
+                 * to give it, so a capped capture could hide both a required
+                 * string and a reader complaint past the cap. */
+                run_cmd_capture_dyn(cmd, &out);
+                if (out == NULL) {
                     fprintf(stderr, "FAIL debuginfo (%s)\n", checks[i].label);
                     ok = 0;
                     break;
                 }
-                /* A malformed unit makes readelf complain before it prints
-                 * anything useful, so the absence of a complaint is the check. */
-                if (strstr(out, "Corrupt") || strstr(out, "Malformed")) {
+                int bad = 0;
+                if (!strstr(out, checks[i].must_contain)) {
+                    fprintf(stderr, "FAIL debuginfo (%s)\n", checks[i].label);
+                    bad = 1;
+                } else if (strstr(out, "Corrupt") || strstr(out, "Malformed")) {
+                    /* A malformed unit makes readelf complain before it prints
+                     * anything useful, so the absence of a complaint is the
+                     * check. */
                     fprintf(stderr, "FAIL debuginfo (%s): reader rejected the unit\n%s\n",
                             checks[i].label, out);
+                    bad = 1;
+                }
+                free(out);
+                if (bad) {
                     ok = 0;
                     break;
                 }
@@ -814,11 +888,11 @@ int main(int argc, char **argv) {
              * one in its frame slot at rbp minus the slot, so both are present and
              * this check no longer has to be pinned to a level. */
             if (ok) {
-                char out[1 << 16];
+                char *out = NULL;
                 snprintf(cmd, sizeof cmd, "readelf --debug-dump=info %s 2>&1", test_dbg);
-                run_cmd_capture(cmd, out, sizeof out);
+                run_cmd_capture_dyn(cmd, &out);
                 const char *lvl = opt_flag()[0] ? opt_flag() : "the default level";
-                if (strstr(out, "sum") == NULL) {
+                if (out == NULL || strstr(out, "sum") == NULL) {
                     fprintf(stderr,
                             "FAIL debuginfo (a local is missing from the debug info at %s)\n", lvl);
                     ok = 0;
@@ -827,6 +901,7 @@ int main(int argc, char **argv) {
                             lvl);
                     ok = 0;
                 }
+                free(out);
             }
             if (ok) {
                 printf("ok   debuginfo (DWARF)\n");
