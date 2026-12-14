@@ -1879,6 +1879,11 @@ int main(int argc, char **argv) {
      * than comparing text is what makes this robust to label renumbering, and
      * unlike a timing check it cannot flake.
      *
+     * The count has to come from `--no-std` output, because the embedded
+     * stdlib is spliced into the same assembly and its own loops legitimately
+     * unroll at -O3. Counting it would attribute that growth to the probe, so
+     * a rolled probe would read as unrolled.
+     *
      * Each sibling <name>.expected holds the word `rolled` or `unrolled`. */
     {
         const char *gate_dir = "tests/unroll";
@@ -1908,7 +1913,7 @@ int main(int argc, char **argv) {
             static const char *levels[2] = {"-O2", "-O3"};
             int insns[2] = {-1, -1};
             for (int lvl = 0; lvl < 2; lvl++) {
-                snprintf(cmd, sizeof cmd, "%s asm %s %s 2>&1", zq, path, levels[lvl]);
+                snprintf(cmd, sizeof cmd, "%s asm %s %s --no-std 2>&1", zq, path, levels[lvl]);
                 if (run_cmd_capture(cmd, asm_buf, sizeof asm_buf) != 0) {
                     fprintf(stderr, "FAIL unrollgate %s (asm failed)\n%s\n", gates[i], asm_buf);
                     insns[0] = insns[1] = -1;
