@@ -639,8 +639,7 @@ static void gen_expr_body(CG *cg, Expr *e) {
         }
         /* A float comparison yields a bool, so its operands are the only thing
          * that identifies it. */
-        if (is_compare_op(e->op) &&
-            (type_is_float(e->lhs->type) || type_is_float(e->rhs->type))) {
+        if (is_compare_op(e->op) && (type_is_float(e->lhs->type) || type_is_float(e->rhs->type))) {
             gen_float_cmp(cg, e);
             break;
         }

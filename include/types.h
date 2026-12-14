@@ -322,7 +322,7 @@ int type_size(Type *t);
 int type_align(Type *t);
 int type_equals(Type *a, Type *b);
 int type_assignable(Type *dst, Type *src); /* equality, or anything to an interface */
-int type_is_scalar(Type *t);               /* one-slot value: int, bool, float, f32, string, pointer */
+int type_is_scalar(Type *t); /* one-slot value: int, bool, float, f32, string, pointer */
 
 /* 1 for the IEEE-754 types, which travel in XMM registers and answer to
  * different instructions than everything else. The optimizer branches on this

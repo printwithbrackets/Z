@@ -849,8 +849,8 @@ static void emit_function(CG *cg, Stmt *fn) {
                     buf_printf(cg->out, "  cvtsd2ss xmm2, %s\n  movss DWORD PTR [rbp - %d], xmm2\n",
                                aa.reg[i], fn->params[i]->slot);
                 else
-                    buf_printf(cg->out, "  movsd QWORD PTR [rbp - %d], %s\n",
-                               fn->params[i]->slot, aa.reg[i]);
+                    buf_printf(cg->out, "  movsd QWORD PTR [rbp - %d], %s\n", fn->params[i]->slot,
+                               aa.reg[i]);
             } else if (aa.reg[i] == NULL) {
                 if (type_is_float(pt)) {
                     /* A float past its register cap is still an eight-byte
@@ -860,7 +860,8 @@ static void emit_function(CG *cg, Stmt *fn) {
                     buf_printf(cg->out, "  movsd xmm2, QWORD PTR [rbp + %d]\n",
                                16 + 8 * npool_used + aa.soff[i]);
                     if (type_is_f32(pt))
-                        buf_printf(cg->out, "  cvtsd2ss xmm2, xmm2\n  movss DWORD PTR [rbp - %d], xmm2\n",
+                        buf_printf(cg->out,
+                                   "  cvtsd2ss xmm2, xmm2\n  movss DWORD PTR [rbp - %d], xmm2\n",
                                    fn->params[i]->slot);
                     else
                         buf_printf(cg->out, "  movsd QWORD PTR [rbp - %d], xmm2\n",
@@ -898,9 +899,8 @@ static void emit_function(CG *cg, Stmt *fn) {
             Type *pt = fn->params[i]->type;
             if (type_is_float(pt)) {
                 if (type_is_f32(pt))
-                    buf_printf(cg->out,
-                               "  movss %s, DWORD PTR [rbp - %d]\n  cvtss2sd %s, %s\n", XMM_ACC,
-                               fn->params[i]->slot, XMM_ACC, XMM_ACC);
+                    buf_printf(cg->out, "  movss %s, DWORD PTR [rbp - %d]\n  cvtss2sd %s, %s\n",
+                               XMM_ACC, fn->params[i]->slot, XMM_ACC, XMM_ACC);
                 else
                     buf_printf(cg->out, "  movsd %s, QWORD PTR [rbp - %d]\n", XMM_ACC,
                                fn->params[i]->slot);

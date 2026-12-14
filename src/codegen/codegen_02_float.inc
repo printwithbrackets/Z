@@ -58,8 +58,8 @@ static void round_f32(CG *cg) {
  * borrow r11, which an enclosing expression may be using. */
 static void load_float_global(CG *cg, Type *t, const char *sym) {
     if (type_is_f32(t))
-        buf_printf(cg->out, "  movss %s, DWORD PTR [rip + %s]\n  cvtss2sd %s, %s\n", XMM_ACC,
-                   sym, XMM_ACC, XMM_ACC);
+        buf_printf(cg->out, "  movss %s, DWORD PTR [rip + %s]\n  cvtss2sd %s, %s\n", XMM_ACC, sym,
+                   XMM_ACC, XMM_ACC);
     else
         buf_printf(cg->out, "  movsd %s, QWORD PTR [rip + %s]\n", XMM_ACC, sym);
 }
@@ -68,16 +68,16 @@ static void load_float_global(CG *cg, Type *t, const char *sym) {
  * does not have to format an address string. */
 static void load_float_slot(CG *cg, Type *t, int slot) {
     if (type_is_f32(t))
-        buf_printf(cg->out, "  movss %s, DWORD PTR [rbp - %d]\n  cvtss2sd %s, %s\n", XMM_ACC,
-                   slot, XMM_ACC, XMM_ACC);
+        buf_printf(cg->out, "  movss %s, DWORD PTR [rbp - %d]\n  cvtss2sd %s, %s\n", XMM_ACC, slot,
+                   XMM_ACC, XMM_ACC);
     else
         buf_printf(cg->out, "  movsd %s, QWORD PTR [rbp - %d]\n", XMM_ACC, slot);
 }
 
 static void store_float_slot(CG *cg, Type *t, int slot) {
     if (type_is_f32(t))
-        buf_printf(cg->out, "  cvtsd2ss %s, %s\n  movss DWORD PTR [rbp - %d], %s\n",
-                   XMM_SCRATCH[2], XMM_ACC, slot, XMM_SCRATCH[2]);
+        buf_printf(cg->out, "  cvtsd2ss %s, %s\n  movss DWORD PTR [rbp - %d], %s\n", XMM_SCRATCH[2],
+                   XMM_ACC, slot, XMM_SCRATCH[2]);
     else
         buf_printf(cg->out, "  movsd QWORD PTR [rbp - %d], %s\n", slot, XMM_ACC);
 }
