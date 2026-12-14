@@ -222,15 +222,21 @@ static void rewrite_captures_expr(Parser *p, Expr *e, Var **caps, int ncaps, Typ
             elem->lhs = envref;
             elem->rhs = idx;
             elem->type = type_ptr(p->ty, type_int(p->ty));
-            Expr *deref = new_expr(p, E_DEREF, sp);
-            deref->lhs = elem;
-            deref->type = vt;
-            deref->name = nm; /* kept so a diagnostic can still name the variable */
+            /* The reference itself becomes the dereference: `e` is the E_VAR
+             * node the body already holds, so mutating it in place rewrites
+             * every later use without a separate replacement pass. */
             e->kind = E_DEREF;
             e->lhs = elem;
             e->type = vt;
             e->slot = 0;
-            e->name = nm;
+            e->name = nm; /* kept so a diagnostic can still name the variable */
+            /* The cell behind the environment entry is a runtime box, not a
+             * value of the variable's type. For every type but f32 that makes
+             * no difference -- an int box holds a word and a float box holds a
+             * binary64, which is the same width as the value. An f32 box holds a
+             * binary64 too, so codegen has to know to read eight bytes rather
+             * than four. */
+            e->boxed = 1;
             return;
         }
     }

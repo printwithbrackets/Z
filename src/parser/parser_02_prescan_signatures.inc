@@ -109,6 +109,8 @@ int type_kind_code(Type *t) {
         return 12;
     case TK_TYPEPARAM:
         return 13;
+    case TK_F32:
+        return 14;
     /* `any` never has a static type at a call site -- it is only ever what a
      * built-in's parameter is *declared* as -- so this cannot be reached from Z.
      * It is reported as void rather than as a code of its own, because a code

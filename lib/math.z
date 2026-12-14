@@ -2,12 +2,13 @@
  * rewrites.
  *
  * `pow`, `gcd` and `lcm` are builtins rather than members here, because they
- * lower to single runtime calls and need no Z at all. What is here is what
- * needs a loop but no container: factorials, primes, and digit counting.
+ * lower to single runtime calls and need no Z at all. The global helpers
+ * here are factorials, primes, and digit counting.
  *
- * Two things are deliberately not here. There is no `fib`: it is three lines
- * and every other program already defines one, so shipping it would collide
- * with the function it was meant to replace. And there is no sort, search or
+ * There is deliberately no `fib`: it is three lines and every other program
+ * already defines one, so shipping it would collide with the function it was
+ * meant to replace. Sorting over plain arrays lives in `namespace math`
+ * below as `sortFloats` and `sortInts`. There is still no sort, search or
  * reduction over `Vec<int>`: a free function naming `Vec<int>` breaks every
  * unit that declares its own `Vec`, of which the suite has two, because the
  * whole program shares one namespace. A generic `sort<T>` would compile but
@@ -56,4 +57,641 @@ int digits(int n) {
         v = v / 10;
     }
     return out;
+}
+
+// The declarations below live in `namespace math`, so they are spelled
+// `math.pi()`, `math.Matrix` and so on rather than occupying the global
+// namespace, which keeps a program free to define its own `e`, `pi` or
+// `det`. Internal references stay inside the namespace, with `math.pi()`
+// qualified where a global `pi` could otherwise shadow it. The integer
+// helpers above (`factorial`, `is_prime`, `digits`) stay global.
+namespace math {
+
+// arrays
+// Z arrays are fixed-length and heap allocated; these return new float[]s.
+float[] zeros(int n) => new float[n];   // a new Z float[] is already zeroed
+
+float[] ones(int n) {
+    var a = new float[n];
+    for (var i = 0; i < n; i++) { a[i] = 1.0; }
+    return a;
+}
+
+float[] filled(int n, float v) {
+    var a = new float[n];
+    for (var i = 0; i < n; i++) { a[i] = v; }
+    return a;
+}
+
+// count evenly spaced values from start to stop, both included
+float[] linspace(float start, float stop, int count) {
+    if (count < 1) { count = 1; }
+    var a = new float[count];
+    if (count == 1) { a[0] = start; return a; }
+    var step = (stop - start) / (count - 1);
+    for (var i = 0; i < count; i++) { a[i] = start + step * i; }
+    return a;
+}
+
+// half-open like Python/numpy: start, start+step, ... while < stop. An
+// empty range (including a zero step) comes back as a zero-length array.
+// A literal zero length is rejected, so the length goes through a variable.
+float[] arange(float start, float stop, float step) {
+    if (step == 0.0) { var n = 0; return new float[n]; }
+    var raw = (stop - start) / step;
+    var n = (int)raw;
+    if ((float)n < raw) { n = n + 1; }
+    if (n < 1) { n = 0; }
+    var a = new float[n];
+    for (var i = 0; i < n; i++) { a[i] = start + step * i; }
+    return a;
+}
+
+// --- elementwise (length is the shorter of the two) --------------
+float[] addFloats(float[] a, float[] b) {
+    var n = a.length < b.length ? a.length : b.length;
+    var out = new float[n];
+    for (var i = 0; i < n; i++) { out[i] = a[i] + b[i]; }
+    return out;
+}
+
+float[] subFloats(float[] a, float[] b) {
+    var n = a.length < b.length ? a.length : b.length;
+    var out = new float[n];
+    for (var i = 0; i < n; i++) { out[i] = a[i] - b[i]; }
+    return out;
+}
+
+float[] mulFloats(float[] a, float[] b) {
+    var n = a.length < b.length ? a.length : b.length;
+    var out = new float[n];
+    for (var i = 0; i < n; i++) { out[i] = a[i] * b[i]; }
+    return out;
+}
+
+float[] scaleFloats(float[] a, float k) {
+    var out = new float[a.length];
+    for (var i = 0; i < a.length; i++) { out[i] = a[i] * k; }
+    return out;
+}
+
+float[] copyFloats(float[] a) {
+    var out = new float[a.length];
+    for (var i = 0; i < a.length; i++) { out[i] = a[i]; }
+    return out;
+}
+
+// index of the largest value; -1 for an empty array
+int argmax(float[] a) {
+    if (a.length == 0) { return -1; }
+    var best = 0;
+    for (var i = 1; i < a.length; i++) {
+        if (a[i] > a[best]) { best = i; }
+    }
+    return best;
+}
+
+// linalg
+// a little small dense matrix type for Z
+// a matrix is a class (reference type), so assignment shares it like NumPy's
+// ndarray. storage is one flat float[] in row-major order.
+class Matrix {
+    float[] data;
+    int rows;
+    int cols;
+
+    Matrix(int r, int c) {
+        if (r < 1) { r = 1; }
+        if (c < 1) { c = 1; }
+        rows = r;
+        cols = c;
+        data = new float[r * c];
+    }
+
+    int Rows() => rows;
+    int Cols() => cols;
+
+    float Get(int r, int c) {
+        if (r < 0 || r >= rows || c < 0 || c >= cols) { return 0.0; }
+        return data[r * cols + c];
+    }
+
+    void Set(int r, int c, float v) {
+        if (r < 0 || r >= rows || c < 0 || c >= cols) { return; }
+        data[r * cols + c] = v;
+        return;
+    }
+
+    void Fill(float v) {
+        for (var i = 0; i < data.length; i++) { data[i] = v; }
+        return;
+    }
+
+    string Show() {
+        var s = "";
+        for (var r = 0; r < rows; r++) {
+            for (var c = 0; c < cols; c++) {
+                if (c > 0) { s = s + " "; }
+                s = s + data[r * cols + c];
+            }
+            if (r + 1 < rows) { s = s + "\n"; }
+        }
+        return s;
+    }
+}
+
+Matrix* identityMatrix(int n) {
+    var m = new Matrix(n, n);
+    for (var i = 0; i < n; i++) { m.Set(i, i, 1.0); }
+    return m;
+}
+
+Matrix* matAdd(Matrix* a, Matrix* b) {
+    var out = new Matrix(a.Rows(), a.Cols());
+    for (var r = 0; r < a.Rows(); r++) {
+        for (var c = 0; c < a.Cols(); c++) {
+            out.Set(r, c, a.Get(r, c) + b.Get(r, c));
+        }
+    }
+    return out;
+}
+
+Matrix* matScale(Matrix* a, float k) {
+    var out = new Matrix(a.Rows(), a.Cols());
+    for (var r = 0; r < a.Rows(); r++) {
+        for (var c = 0; c < a.Cols(); c++) {
+            out.Set(r, c, a.Get(r, c) * k);
+        }
+    }
+    return out;
+}
+
+Matrix* matTranspose(Matrix* a) {
+    var out = new Matrix(a.Cols(), a.Rows());
+    for (var r = 0; r < a.Rows(); r++) {
+        for (var c = 0; c < a.Cols(); c++) {
+            out.Set(c, r, a.Get(r, c));
+        }
+    }
+    return out;
+}
+
+// assumes a.Cols() == b.Rows(); no shape error is reported.
+Matrix* matmul(Matrix* a, Matrix* b) {
+    var out = new Matrix(a.Rows(), b.Cols());
+    for (var r = 0; r < a.Rows(); r++) {
+        for (var c = 0; c < b.Cols(); c++) {
+            var s = 0.0;
+            for (var k = 0; k < a.Cols(); k++) {
+                s = s + a.Get(r, k) * b.Get(k, c);
+            }
+            out.Set(r, c, s);
+        }
+    }
+    return out;
+}
+
+float[] matVecMul(Matrix* a, float[] v) {
+    var out = new float[a.Rows()];
+    var n = a.Cols() < v.length ? a.Cols() : v.length;
+    for (var r = 0; r < a.Rows(); r++) {
+        var s = 0.0;
+        for (var c = 0; c < n; c++) { s = s + a.Get(r, c) * v[c]; }
+        out[r] = s;
+    }
+    return out;
+}
+
+Matrix* matClone(Matrix* a) {
+    var out = new Matrix(a.Rows(), a.Cols());
+    for (var r = 0; r < a.Rows(); r++) {
+        for (var c = 0; c < a.Cols(); c++) {
+            out.Set(r, c, a.Get(r, c));
+        }
+    }
+    return out;
+}
+
+// The largest absolute entry of `a`, used to scale the singularity test
+// in `det` and `solveInto` below.
+float maxAbsEntry(Matrix* a) {
+    var scale = 0.0;
+    for (var r = 0; r < a.Rows(); r++) {
+        for (var c = 0; c < a.Cols(); c++) {
+            var v = absf(a.Get(r, c));
+            if (v > scale) { scale = v; }
+        }
+    }
+    return scale;
+}
+
+// Relative singularity rule: a pivot is singular when it is exactly zero,
+// when the whole matrix scale is zero, or when its magnitude is below
+// `scale * 1e-12`, where scale is the largest absolute entry of the
+// original matrix. Testing against the scale rather than an absolute
+// constant keeps a tiny but well-scaled matrix (say diag(1e-13)) from
+// being misreported as singular. The zero checks come first so a zero
+// scale, or a subnormal scale whose `scale * 1e-12` underflows, can never
+// let a zero pivot through to a division.
+bool pivotSingular(float best, float scale) {
+    if (best == 0.0) { return true; }
+    if (scale == 0.0) { return true; }
+    var tol = scale * 1e-12;
+    if (tol == 0.0) { return best == 0.0; }
+    return best < tol;
+}
+
+// determinant by gaussian elimination with partial pivoting.
+// returns 0.0 for a non-square or singular matrix.
+float det(Matrix* a) {
+    if (a.Rows() != a.Cols()) { return 0.0; }
+    var n = a.Rows();
+    var tolScale = maxAbsEntry(a);
+    var m = matClone(a);
+    var d = 1.0;
+
+    for (var col = 0; col < n; col++) {
+        // pick the largest absolute pivot in this column
+        var pivot = col;
+        var best = absf(m.Get(col, col));
+        for (var r = col + 1; r < n; r++) {
+            var v = absf(m.Get(r, col));
+            if (v > best) { best = v; pivot = r; }
+        }
+        if (pivotSingular(best, tolScale)) { return 0.0; }
+
+        if (pivot != col) {
+            for (var c = 0; c < n; c++) {
+                var tmp = m.Get(col, c);
+                m.Set(col, c, m.Get(pivot, c));
+                m.Set(pivot, c, tmp);
+            }
+            d = 0.0 - d;   // one row swap flips the sign
+        }
+
+        var pv = m.Get(col, col);
+        d = d * pv;
+        for (var er = col + 1; er < n; er++) {
+            var factor = m.Get(er, col) / pv;
+            for (var ec = col + 1; ec < n; ec++) {
+                m.Set(er, ec, m.Get(er, ec) - factor * m.Get(col, ec));
+            }
+        }
+    }
+    return d;
+}
+
+// solves a*x = b in place into x. returns 1 on success, 0 if a is not square,
+// b/x are too short, or a is singular. a and b are left unchanged.
+int solveInto(Matrix* a, float[] b, float[] x) {
+    if (a.Rows() != a.Cols()) { return 0; }
+    var n = a.Rows();
+    if (b.length < n || x.length < n) { return 0; }
+
+    var tolScale = maxAbsEntry(a);
+    var m = matClone(a);
+    var rhs = new float[n];
+    for (var ri = 0; ri < n; ri++) { rhs[ri] = b[ri]; }
+
+    // forward elimination with partial pivoting
+    for (var col = 0; col < n; col++) {
+        var pivot = col;
+        var best = absf(m.Get(col, col));
+        for (var pr = col + 1; pr < n; pr++) {
+            var v = absf(m.Get(pr, col));
+            if (v > best) { best = v; pivot = pr; }
+        }
+        if (pivotSingular(best, tolScale)) { return 0; }
+
+        if (pivot != col) {
+            for (var c = 0; c < n; c++) {
+                var tmp = m.Get(col, c);
+                m.Set(col, c, m.Get(pivot, c));
+                m.Set(pivot, c, tmp);
+            }
+            var tb = rhs[col];
+            rhs[col] = rhs[pivot];
+            rhs[pivot] = tb;
+        }
+
+        var pv = m.Get(col, col);
+        for (var er = col + 1; er < n; er++) {
+            var factor = m.Get(er, col) / pv;
+            for (var ec = col; ec < n; ec++) {
+                m.Set(er, ec, m.Get(er, ec) - factor * m.Get(col, ec));
+            }
+            rhs[er] = rhs[er] - factor * rhs[col];
+        }
+    }
+
+    // back substitution
+    for (var bi = n - 1; bi >= 0; bi--) {
+        var s = rhs[bi];
+        for (var j = bi + 1; j < n; j++) {
+            s = s - m.Get(bi, j) * x[j];
+        }
+        x[bi] = s / m.Get(bi, bi);
+    }
+    return 1;
+}
+
+// convenience form: a new vector, zeros if the system is singular.
+float[] solve(Matrix* a, float[] b) {
+    var n = a.Rows();
+    var x = new float[n];
+    if (solveInto(a, b, x) == 0) {
+        for (var i = 0; i < n; i++) { x[i] = 0.0; }
+    }
+    return x;
+}
+
+// inverse via one solve per basis vector. a singular matrix gives zeros.
+Matrix* matInverse(Matrix* a) {
+    var n = a.Rows();
+    var inv = new Matrix(n, n);
+    for (var col = 0; col < n; col++) {
+        var e = new float[n];
+        e[col] = 1.0;
+        var x = solve(a, e);
+        for (var row = 0; row < n; row++) {
+            inv.Set(row, col, x[row]);
+        }
+    }
+    return inv;
+}
+
+// scalar helpers and constants
+
+// constants are functions: `const float` is not supported by Z. (yet!)
+fn pi() -> float => 3.141592653589793;
+fn tau() -> float => 6.283185307179586;
+fn e() -> float => 2.718281828459045;
+
+// --- integers ---------------------------------------------------
+fn square(int x) -> int => x * x;
+fn cube(int x) -> int => x * x * x;
+bool isEven(int n) => n % 2 == 0;
+bool isOdd(int n) => n % 2 != 0;
+int absDiff(int a, int b) => abs(a - b);
+int sign(int n) => n > 0 ? 1 : (n < 0 ? -1 : 0);
+
+// --- floats -----------------------------------------------------
+fn minf(float a, float b) -> float => a < b ? a : b;
+fn maxf(float a, float b) -> float => a > b ? a : b;
+fn absf(float x) -> float => x < 0.0 ? 0.0 - x : x;
+fn clampf(float x, float lo, float hi) -> float => x < lo ? lo : (x > hi ? hi : x);
+fn lerp(float a, float b, float t) -> float => a + (b - a) * t;
+
+fn deg2rad(float degrees) -> float => degrees * math.pi() / 180.0;
+fn rad2deg(float radians) -> float => radians * 180.0 / math.pi();
+
+// float square root by Newton's method (Z has only integer sqrt built in)
+fn sqrtf(float x) -> float {
+    if (x <= 0.0) { return 0.0; }
+    var g = x / 2.0;
+    for (var i = 0; i < 30; i++) {
+        g = 0.5 * (g + x / g);
+    }
+    return g;
+}
+
+fn hypotenuse(float a, float b) -> float => sqrtf(a * a + b * b);
+
+// float power with an integer exponent, including negative exponents
+fn powi(float b, int exp) -> float {
+    var negative = exp < 0;
+    if (negative) { exp = -exp; }
+    var result = 1.0;
+    while (exp > 0) {
+        if (exp % 2 == 1) { result = result * b; }
+        b = b * b;
+        exp = exp / 2;
+    }
+    if (negative) { return 1.0 / result; }
+    return result;
+}
+
+// --- rounding (Z truncates with (int), so these fix the corners) --
+int floori(float x) {
+    var t = (int)x;
+    if (x < 0.0 && (float)t != x) { t = t - 1; }
+    return t;
+}
+int ceili(float x) {
+    var t = (int)x;
+    if (x > 0.0 && (float)t != x) { t = t + 1; }
+    return t;
+}
+int roundi(float x) => x < 0.0 ? (int)(x - 0.5) : (int)(x + 0.5);
+
+// --- circles and spheres ----------------------------------------
+float circleArea(float r) => math.pi() * r * r;
+float circleCircumference(float r) => tau() * r;
+float sphereVolume(float r) => (4.0 / 3.0) * math.pi() * r * r * r;
+
+// array statistics
+// these also work on Z's built-in arrays: int[] and float[].
+// --- sums and means ---------------------------------------------
+int sumInts(int[] xs) {
+    var s = 0;
+    foreach (var v in xs) { s = s + v; }
+    return s;
+}
+
+float sumFloats(float[] xs) {
+    var s = 0.0;
+    foreach (var v in xs) { s = s + v; }
+    return s;
+}
+
+float meanInts(int[] xs) {
+    if (xs.length == 0) { return 0.0; }
+    return 1.0 * sumInts(xs) / xs.length;
+}
+
+float meanFloats(float[] xs) {
+    if (xs.length == 0) { return 0.0; }
+    return sumFloats(xs) / xs.length;
+}
+
+// --- min / max / range ------------------------------------------
+int minInt(int[] xs) {
+    if (xs.length == 0) { return 0; }
+    var m = xs[0];
+    foreach (var v in xs) { if (v < m) { m = v; } }
+    return m;
+}
+
+int maxInt(int[] xs) {
+    if (xs.length == 0) { return 0; }
+    var m = xs[0];
+    foreach (var v in xs) { if (v > m) { m = v; } }
+    return m;
+}
+
+float minFloat(float[] xs) {
+    if (xs.length == 0) { return 0.0; }
+    var m = xs[0];
+    foreach (var v in xs) { if (v < m) { m = v; } }
+    return m;
+}
+
+float maxFloat(float[] xs) {
+    if (xs.length == 0) { return 0.0; }
+    var m = xs[0];
+    foreach (var v in xs) { if (v > m) { m = v; } }
+    return m;
+}
+
+float rangeFloat(float[] xs) {
+    if (xs.length == 0) { return 0.0; }
+    return maxFloat(xs) - minFloat(xs);
+}
+
+// --- spread -----------------------------------------------------
+// population variance (divide by n, not n-1).
+float variance(float[] xs) {
+    if (xs.length == 0) { return 0.0; }
+    var m = meanFloats(xs);
+    var acc = 0.0;
+    foreach (var v in xs) {
+        var d = v - m;
+        acc = acc + d * d;
+    }
+    return acc / xs.length;
+}
+
+float stddev(float[] xs) => sqrtf(variance(xs));
+
+// --- sorting (insertion sort, in place) --------------------------
+void sortFloats(float[] xs) {
+    for (var i = 1; i < xs.length; i++) {
+        var key = xs[i];
+        var j = i - 1;
+        while (j >= 0 && xs[j] > key) {
+            xs[j + 1] = xs[j];
+            j = j - 1;
+        }
+        xs[j + 1] = key;
+    }
+    return;
+}
+
+void sortInts(int[] xs) {
+    for (var i = 1; i < xs.length; i++) {
+        var key = xs[i];
+        var j = i - 1;
+        while (j >= 0 && xs[j] > key) {
+            xs[j + 1] = xs[j];
+            j = j - 1;
+        }
+        xs[j + 1] = key;
+    }
+    return;
+}
+
+// median copies first, so the caller's array keeps its order
+float median(float[] xs) {
+    if (xs.length == 0) { return 0.0; }
+    var copy = new float[xs.length];
+    for (var i = 0; i < xs.length; i++) { copy[i] = xs[i]; }
+    sortFloats(copy);
+    var mid = copy.length / 2;
+    if (copy.length % 2 == 1) { return copy[mid]; }
+    return (copy[mid - 1] + copy[mid]) / 2.0;
+}
+
+// --- vector-like array operations --------------------------------
+float dotFloats(float[] a, float[] b) {
+    var n = a.length < b.length ? a.length : b.length;
+    var s = 0.0;
+    for (var i = 0; i < n; i++) { s = s + a[i] * b[i]; }
+    return s;
+}
+
+float normFloats(float[] xs) => sqrtf(dotFloats(xs, xs));
+
+// vectors
+// 2d and 3d vectors for Z
+struct Vec2 {
+    float x;
+    float y;
+
+    Vec2 op_Add(Vec2* o) => new Vec2(x + o.x, y + o.y);
+    Vec2 op_Sub(Vec2* o) => new Vec2(x - o.x, y - o.y);
+    Vec2 op_Mul(float k) => new Vec2(x * k, y * k);
+    Vec2 op_Div(float k) => new Vec2(x / k, y / k);
+
+    float Dot(Vec2* o) => x * o.x + y * o.y;
+    float Cross(Vec2* o) => x * o.y - y * o.x;
+    float Len2() => x * x + y * y;
+    float Len() => sqrtf(this.Len2());
+
+    Vec2 Normalized() {
+        var n = this.Len();
+        if (n == 0.0) { return new Vec2(0.0, 0.0); }
+        return new Vec2(x / n, y / n);
+    }
+
+    string Show() => $"({x}, {y})";
+}
+
+struct Vec3 {
+    float x;
+    float y;
+    float z;
+
+    Vec3 op_Add(Vec3* o) => new Vec3(x + o.x, y + o.y, z + o.z);
+    Vec3 op_Sub(Vec3* o) => new Vec3(x - o.x, y - o.y, z - o.z);
+    Vec3 op_Mul(float k) => new Vec3(x * k, y * k, z * k);
+    Vec3 op_Div(float k) => new Vec3(x / k, y / k, z / k);
+
+    float Dot(Vec3* o) => x * o.x + y * o.y + z * o.z;
+    Vec3 Cross(Vec3* o) => new Vec3(
+        y * o.z - z * o.y,
+        z * o.x - x * o.z,
+        x * o.y - y * o.x
+    );
+
+    float Len2() => x * x + y * y + z * z;
+    float Len() => sqrtf(this.Len2());
+
+    Vec3 Normalized() {
+        var n = this.Len();
+        if (n == 0.0) { return new Vec3(0.0, 0.0, 0.0); }
+        return new Vec3(x / n, y / n, z / n);
+    }
+
+    string Show() => $"({x}, {y}, {z})";
+}
+
+// --- free functions ---------------------------------------------
+float distance2(Vec2* a, Vec2* b) => sqrtf((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y));
+float distance3(Vec3* a, Vec3* b) => sqrtf((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
+
+// angle between two 2D vectors, in radians, with a zero-length guard
+float angleBetween2(Vec2* a, Vec2* b) {
+    var denom = a.Len() * b.Len();
+    if (denom == 0.0) { return 0.0; }
+    var c = a.Dot(b) / denom;
+    // acos via Newton on cos(x) = c is overkill; use a polygon approximation
+    // good enough for this library
+    if (c > 1.0) { c = 1.0; }
+    if (c < -1.0) { c = -1.0; }
+    return acosApprox(c);
+}
+
+// acos(c) for c in [-1,1], using the standard atan2-free identity:
+// acos(c) = pi/2 - asin(c), and asin by a 7th-order Taylor series near 0
+// is poor at the ends, so this uses a rational approximation instead.
+float acosApprox(float c) {
+    var x = c;
+    var ax = x < 0.0 ? -x : x;
+    // acos(x) = sqrt(1-x) * (1.5707288 - 0.2121144x + 0.0742610x^2 - 0.0187293x^3)
+    // (Abramowitz & Stegun 4.4.45), accurate to ~7e-4.
+    var p = 1.5707288 - 0.2121144 * ax + 0.0742610 * ax * ax - 0.0187293 * ax * ax * ax;
+    var r = sqrtf(1.0 - ax) * p;
+    if (x < 0.0) { return math.pi() - r; }
+    return r;
+}
 }

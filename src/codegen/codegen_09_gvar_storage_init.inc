@@ -54,6 +54,12 @@ static void emit_global_storage(CG *cg) {
                 double d = g->dval;
                 memcpy(&bits, &d, sizeof bits);
                 buf_printf(cg->out, "%s:\n  .quad %llu\n", g->sym, bits);
+            } else if (type_is_f32(g->type)) {
+                /* Four bytes, rounded to single precision. */
+                unsigned bits;
+                float f = (float)g->dval;
+                memcpy(&bits, &f, sizeof bits);
+                buf_printf(cg->out, "%s:\n  .long %u\n", g->sym, bits);
             } else if (is_kind(g->type, TK_BOOL)) {
                 buf_printf(cg->out, "%s:\n  .byte %d\n", g->sym, g->ival != 0 ? 1 : 0);
             } else if (is_kind(g->type, TK_PTR)) {
@@ -125,9 +131,10 @@ static void emit_global_init(CG *cg) {
         if (g->is_const || g->init == NULL)
             continue;
         gen_expr(cg, g->init);
-        if (is_kind(g->type, TK_F64))
-            buf_printf(cg->out, "  movsd QWORD PTR [rip + %s], %s\n", g->sym, XMM_ACC);
-        else
+        if (type_is_float(g->type)) {
+            buf_printf(cg->out, "  lea r11, [rip + %s]\n", g->sym);
+            store_float_to(cg, g->type, "r11");
+        } else
             buf_printf(cg->out, "  mov QWORD PTR [rip + %s], rax\n", g->sym);
     }
     buf_puts(cg->out, "  mov rsp, rbp\n  pop rbp\n  ret\n");

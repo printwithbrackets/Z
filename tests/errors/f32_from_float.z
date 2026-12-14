@@ -1,0 +1,4 @@
+// Narrowing a binary64 to an f32 rounds, so it is never implicit.
+float d = 1.5;
+f32 x = d;
+Console.WriteLog(x);

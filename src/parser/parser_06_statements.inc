@@ -270,6 +270,8 @@ static Type *prefixed_type(Parser *p, const char *word, int *infer) {
         return type_string(p->ty);
     if (strcmp(word, "float") == 0)
         return type_f64(p->ty);
+    if (strcmp(word, "f32") == 0)
+        return type_f32(p->ty);
     Type *st = type_find_struct(p->ty, word);
     if (st == NULL)
         st = type_find_struct(p->ty, surf(p, word));
@@ -447,21 +449,27 @@ static Stmt *parse_var_decl_kind(Parser *p, int prefix) {
          * reading `x` read the pointer's own bytes back as an integer.
          *
          * This is the same check an assignment makes, in the same order and with
-         * the same two exceptions: an int widens to a float because that cannot
-         * lose a value, and a value going to an interface boxes, which is the
-         * conversion just above. `var` skips it, because there the type came from
-         * the value and there is nothing to disagree with.
+         * the same exceptions: an int widens to a float because that cannot
+         * lose a value, an unsuffixed literal rounds into an f32, and a value
+         * going to an interface boxes, which is the conversion just above. `var`
+         * skips it, because there the type came from the value and there is
+         * nothing to disagree with.
          *
          * An unknown type on either side means something upstream already failed,
          * and saying anything here would be a second complaint about one mistake. */
         if (!infer && !is_unk(t) && !is_unk(init->type)) {
-            if (type_widens_to(t, init->type)) {
+            if (type_widens_to(t, init->type) ||
+                (type_is_f32(t) && is_kind(init->type, TK_F64) && init->kind == E_F64)) {
                 init = make_cvt(p, t, init, start);
             } else if (!type_assignable(t, init->type)) {
                 if (is_kind(t, TK_INT) && is_kind(init->type, TK_F64))
                     diag_error(start,
                                "cannot initialize 'int' with 'float' without losing precision; "
                                "write '(int)' if that is what you want");
+                else if (type_is_f32(t) && is_kind(init->type, TK_F64))
+                    diag_error(start,
+                               "cannot initialize 'f32' with 'float' without losing precision; "
+                               "write '(f32)' if that is what you want");
                 else {
                     note_missing_class_pointer(p, t, init->type);
                     diag_error_code(start, "type_mismatch", "cannot assign '%s' to '%s'",

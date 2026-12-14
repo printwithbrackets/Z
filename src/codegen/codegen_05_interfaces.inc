@@ -127,7 +127,7 @@ static void gen_expr_body(CG *cg, Expr *e) {
      * kinds that produce a value with no effect of their own means a node kind
      * added later is handled by the integer path (wrong for a float, but loudly
      * wrong in testing) rather than by mutual recursion. */
-    if (is_kind(e->type, TK_F64) && is_float_value_expr(e)) {
+    if (type_is_float(e->type) && is_float_value_expr(e)) {
         gen_float(cg, e);
         return;
     }
@@ -156,9 +156,9 @@ static void gen_expr_body(CG *cg, Expr *e) {
          * call chain happened to leave there. */
         const char *gsym = global_sym(cg, e->gidx);
         if (gsym != NULL) {
-            if (is_kind(e->type, TK_F64))
-                buf_printf(cg->out, "  movsd %s, QWORD PTR [rip + %s]\n", XMM_ACC, gsym);
-            else if (!is_aggregate(e->type))
+            if (type_is_float(e->type)) {
+                load_float_global(cg, e->type, gsym);
+            } else if (!is_aggregate(e->type))
                 buf_printf(cg->out, "  mov rax, QWORD PTR [rip + %s]\n", gsym);
             else
                 buf_printf(cg->out, "  lea rax, [rip + %s]\n", gsym);
@@ -175,7 +175,7 @@ static void gen_expr_body(CG *cg, Expr *e) {
         if (e->boxed) {
             /* The slot holds the box pointer; the value is behind it. */
             buf_printf(cg->out, "  mov r11, QWORD PTR [rbp - %d]\n", e->slot);
-            if (is_kind(e->type, TK_F64))
+            if (type_is_float(e->type))
                 buf_printf(cg->out, "  movsd %s, QWORD PTR [r11]\n", XMM_ACC);
             else if (!is_aggregate(e->type))
                 buf_printf(cg->out, "  mov rax, QWORD PTR [r11]\n");
@@ -226,7 +226,7 @@ static void gen_expr_body(CG *cg, Expr *e) {
         gen_expr(cg, e->lhs);
         if (e->lhs != NULL && !is_aggregate(e->type)) {
             int t = temp_alloc(cg);
-            if (is_kind(e->type, TK_F64))
+            if (type_is_float(e->type))
                 store_temp_x(cg, t);
             else
                 store_temp(cg, t);
@@ -302,6 +302,14 @@ static void gen_expr_body(CG *cg, Expr *e) {
         gen_addr(cg, e);
         if (is_aggregate(e->type)) {
             /* A struct value is represented by its address. */
+        } else if ((e->lhs->kind == E_INDEX && is_kind(e->lhs->lhs->type, TK_STRING)) ||
+                   (is_kind(e->lhs->type, TK_PTR) && e->lhs->type->str_byte_ptr)) {
+            /* `*p` on a borrowed string byte is one byte, the same as an
+             * E_INDEX into a string. The general indirect load would read
+             * eight bytes and pick up the neighbours past the byte. A range-for
+             * over a string binds its loop variable to a pointer marked
+             * str_byte_ptr, which is how a plain `*b` reaches this case. */
+            buf_printf(cg->out, "  movzx eax, BYTE PTR [rax]\n");
         } else {
             load_indirect(cg);
         }
@@ -347,10 +355,10 @@ static void gen_expr_body(CG *cg, Expr *e) {
                 gen_expr(cg, e->args[fi++]);
                 buf_printf(cg->out, "  mov rsi, rax\n  lea rdi, [rbp - %d]\n", faddr);
                 emit_memcpy(cg, type_size(f->type));
-            } else if (is_kind(f->type, TK_F64)) {
+            } else if (type_is_float(f->type)) {
                 /* The value arrives in xmm0, not rax. */
                 gen_float(cg, e->args[fi++]);
-                buf_printf(cg->out, "  movsd QWORD PTR [rbp - %d], %s\n", faddr, XMM_ACC);
+                store_float_slot(cg, f->type, faddr);
             } else {
                 gen_expr(cg, e->args[fi++]);
                 buf_printf(cg->out, "  lea r11, [rbp - %d]\n", faddr);
@@ -494,14 +502,14 @@ static void gen_expr_body(CG *cg, Expr *e) {
                 gen_expr(cg, e->args[i]);
                 buf_printf(cg->out, "  mov rsi, rax\n  lea rdi, [rbp - %d]\n", faddr);
                 emit_memcpy(cg, type_size(f->type));
-            } else if (is_kind(f->type, TK_F64)) {
+            } else if (type_is_float(f->type)) {
                 /* The value is in an XMM register, not rax. Storing rax here put
                  * whatever the previous instruction happened to leave there into
                  * the payload, so a variant carrying a double read back as a
                  * denormal built out of an unrelated register. */
                 gen_float(cg, e->args[i]);
                 buf_printf(cg->out, "  lea r11, [rbp - %d]\n", faddr);
-                buf_printf(cg->out, "  movsd QWORD PTR [r11], %s\n", XMM_ACC);
+                store_float_to(cg, f->type, "r11");
             } else {
                 gen_expr(cg, e->args[i]);
                 buf_printf(cg->out, "  lea r11, [rbp - %d]\n", faddr);
@@ -625,14 +633,13 @@ static void gen_expr_body(CG *cg, Expr *e) {
          * test on the operands alone sends it into the float path -- which then
          * stores the string pointer's bits into a float slot and adds it to
          * whatever happened to be in xmm0. */
-        if (is_kind(e->type, TK_F64)) {
+        if (type_is_float(e->type)) {
             gen_float(cg, e);
             break;
         }
         /* A float comparison yields a bool, so its operands are the only thing
          * that identifies it. */
-        if (is_compare_op(e->op) &&
-            (is_kind(e->lhs->type, TK_F64) || is_kind(e->rhs->type, TK_F64))) {
+        if (is_compare_op(e->op) && (type_is_float(e->lhs->type) || type_is_float(e->rhs->type))) {
             gen_float_cmp(cg, e);
             break;
         }
@@ -653,8 +660,8 @@ static void gen_expr_body(CG *cg, Expr *e) {
              * the number-to-text rule lives with `Console.WriteLog` rather than being
              * written twice in assembly. z_concat_f takes it in xmm0, which is
              * where a float already is. */
-            int lflt = is_kind(e->lhs->type, TK_F64);
-            int rflt = is_kind(e->rhs->type, TK_F64);
+            int lflt = type_is_float(e->lhs->type);
+            int rflt = type_is_float(e->rhs->type);
             if (lflt)
                 gen_float(cg, e->lhs);
             else
@@ -804,7 +811,7 @@ static void gen_expr_body(CG *cg, Expr *e) {
             store_temp(cg, tb);
             int tr = temp_alloc(cg);
             gen_expr(cg, e->rhs);
-            if (is_kind(e->type, TK_F64)) {
+            if (type_is_float(e->type)) {
                 store_temp_x(cg, tr);
             } else if (is_aggregate(e->type)) {
                 /* A captured struct is a whole cell, not a word, so the copy has
@@ -818,7 +825,7 @@ static void gen_expr_body(CG *cg, Expr *e) {
                 store_temp(cg, tr);
             }
             load_temp(cg, tb, "r11"); /* r11 = the box pointer */
-            if (is_kind(e->type, TK_F64)) {
+            if (type_is_float(e->type)) {
                 /* A compound assignment reads the value it is adding to, and this
                  * path did not: it was written as a plain store, the `compound`
                  * flag was never read here at all, and `f += 2.5` over a captured
@@ -841,6 +848,10 @@ static void gen_expr_body(CG *cg, Expr *e) {
                 } else {
                     load_temp_x(cg, tr, XMM_ACC);
                 }
+                /* The box is eight bytes and holds a binary64, so an f32 is
+                 * rounded here rather than stored in four bytes. */
+                if (type_is_f32(e->type))
+                    round_f32(cg);
                 buf_printf(cg->out, "  movsd QWORD PTR [r11], %s\n", XMM_ACC);
             } else {
                 load_temp(cg, tb, "rax"); /* rax = the box pointer */
@@ -872,10 +883,15 @@ static void gen_expr_body(CG *cg, Expr *e) {
          * their own path before any of that. A float local is never in a
          * general-purpose register (see LocalInfo.is_float), so there is no
          * in-place form to miss. */
-        if (is_kind(e->type, TK_F64)) {
+        if (type_is_float(e->type)) {
             int ta = temp_alloc(cg);
             gen_addr(cg, e->lhs);
             store_temp(cg, ta);
+            /* A captured variable inside a lambda is `*env[k]`, an E_DEREF whose
+             * cell is a runtime box. The box always holds a binary64, so an f32
+             * is read and written eight bytes wide there rather than at its
+             * declared four. */
+            int boxed = e->lhs != NULL && e->lhs->kind == E_DEREF && e->lhs->boxed;
             if (e->compound) {
                 static const char *const fops[] = {"addsd", "subsd", "mulsd", "divsd"};
                 static const TokenKind fkinds[] = {T_PLUS, T_MINUS, T_STAR, T_SLASH};
@@ -888,15 +904,30 @@ static void gen_expr_body(CG *cg, Expr *e) {
                 store_temp_x(cg, tb);
                 load_temp(cg, ta, "r11");            /* r11 = destination address */
                 load_temp_x(cg, tb, XMM_SCRATCH[1]); /* xmm1 = the right operand */
-                buf_printf(cg->out, "  movsd %s, QWORD PTR [r11]\n", XMM_ACC);
+                if (boxed)
+                    buf_printf(cg->out, "  movsd %s, QWORD PTR [r11]\n", XMM_ACC);
+                else
+                    load_float_from(cg, e->type, "r11");
                 if (ins != NULL)
                     buf_printf(cg->out, "  %s %s, %s\n", ins, XMM_ACC, XMM_SCRATCH[1]);
-                buf_printf(cg->out, "  movsd QWORD PTR [r11], %s\n", XMM_ACC);
+                if (boxed) {
+                    if (type_is_f32(e->type))
+                        round_f32(cg);
+                    buf_printf(cg->out, "  movsd QWORD PTR [r11], %s\n", XMM_ACC);
+                } else {
+                    store_float_to(cg, e->type, "r11");
+                }
                 cg->temp_top = ta;
             } else {
                 gen_float(cg, e->rhs);
                 load_temp(cg, ta, "r11");
-                buf_printf(cg->out, "  movsd QWORD PTR [r11], %s\n", XMM_ACC);
+                if (boxed) {
+                    if (type_is_f32(e->type))
+                        round_f32(cg);
+                    buf_printf(cg->out, "  movsd QWORD PTR [r11], %s\n", XMM_ACC);
+                } else {
+                    store_float_to(cg, e->type, "r11");
+                }
             }
             cg->temp_top = ta;
             goto assign_done;
@@ -1016,7 +1047,7 @@ static void gen_expr_body(CG *cg, Expr *e) {
     case E_CALL:
         if (strcmp(e->name, "print") == 0) {
             Type *at = e->args[0]->type;
-            if (is_kind(at, TK_F64)) {
+            if (type_is_float(at)) {
                 /* The value is already in xmm0, which is where the ABI puts a
                  * floating-point argument. The formatting happens in C, because
                  * a variadic call with a float is the caller's job to set up and
@@ -1157,7 +1188,7 @@ static void gen_cond_branch(CG *cg, Expr *cond, int false_label) {
      * through the arms, so there is no way to reach them with a float by
      * accident. */
     if (cond != NULL && cond->kind == E_BINARY && is_compare_op(cond->op) &&
-        (is_kind(cond->lhs->type, TK_F64) || is_kind(cond->rhs->type, TK_F64))) {
+        (type_is_float(cond->lhs->type) || type_is_float(cond->rhs->type))) {
         gen_float_cmp(cg, cond);
         buf_printf(cg->out, "  cmp rax, 0\n  je .L%d\n", false_label);
         return;

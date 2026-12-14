@@ -140,7 +140,7 @@ static int close_form_match(Parser *p, Stmt *st, CloseFormAcc *acc) {
         return 0;
     if (is_kind(a->lhs->type, TK_STRUCT) || is_kind(a->lhs->type, TK_UNION) ||
         is_kind(a->lhs->type, TK_ARRAY) || is_kind(a->lhs->type, TK_PTR) ||
-        is_kind(a->lhs->type, TK_F64))
+        type_is_float(a->lhs->type))
         return 0;
     Expr *amount = NULL;
     if (a->compound) {

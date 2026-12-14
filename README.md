@@ -13,7 +13,7 @@ assembly → native binary. It has a real type system, pointers, heap arrays,
 structs with methods and properties, `for`/`foreach` and the range-based `for`,
 enums with exhaustive pattern matching, monomorphized generics, `Vec`/`Map`/`Set`,
 classes with vtables, interfaces, a plain `malloc` allocator and a `free` to match
-it, IEEE-754 `float`, closures, nested functions, a standard library, warnings,
+it, IEEE-754 `float` and `f32`, closures, nested functions, a standard library, warnings,
 DWARF debug info, and a register-allocating, constant-folding, strength-reducing
 backend.
 
@@ -40,13 +40,10 @@ reachable only through one of those, are all still live at exit. Leaks are the
 safe direction to be wrong in, which is why the frees are wired up per type
 rather than all at once.
 
-Leaks are also the only thing the suite is not clean of. The suite is 285 checks:
-132 golden cases that build a program, run it and compare its output, 89
-diagnostic cases that compare a compiler error message, and 64 more that are
-exit-status, runtime-abort, interop, module, warning, gate and driver checks.
+Leaks are also the only thing the suite is not clean of. The suite is 291 checks.
 Only the five cases in `tests/leaks/` are built with AddressSanitizer and run
 with leak detection on, and they assert that no string allocation is still live
-at exit and that the sanitizer reported no error. The other 280 are not run
+at exit and that the sanitizer reported no error. The other 286 are not run
 under ASan at all, so "the suite is clean under ASan" is a statement about those
 five and not about the rest. And it is a statement about the suite rather than
 about the language:
@@ -184,6 +181,49 @@ inline. `--no-std` compiles without the embedded standard library.
 The standard library is Z source (`lib/*.z`), embedded in the compiler and
 spliced ahead of every program -- so `StringBuilder` is a class, checked by the
 same front end as your code, not a C function behind a builtin.
+
+### Standard library math
+
+`lib/math.z` keeps `factorial`, `is_prime` and `digits` as globals. The rest
+lives in `namespace math`, so it is spelled `math.pi()`, `math.zeros(n)`,
+`math.Matrix` and `math.Vec2`. A program can still define its own `pi`, `det`
+or `median` beside it.
+
+Arrays: `zeros`, `ones`, `filled`, `linspace` and `arange` build new
+`float[]` values. `addFloats`, `subFloats` and `mulFloats` work element by
+element, and `scaleFloats`, `copyFloats` and `argmax` round out the group.
+Matrix operations: `Matrix` (with `Rows`, `Cols`, `Get`, `Set`, `Fill` and
+`Show`), `identityMatrix`, `matAdd`, `matScale`, `matTranspose`, `matmul`,
+`matVecMul`, `matClone`, `maxAbsEntry`, `pivotSingular`, `det`, `solveInto`,
+`solve` and `matInverse`. Scalar helpers and constants: `pi()`, `tau()` and
+`e()` are functions, with `square`, `cube`, `isEven`, `isOdd`, `absDiff` and
+`sign` for integers, `minf`, `maxf`, `absf`, `clampf`, `lerp`, `deg2rad`,
+`rad2deg`, `sqrtf`, `hypotenuse` and `powi` for floats, `floori`, `ceili` and
+`roundi` for rounding, and `circleArea`, `circleCircumference` and
+`sphereVolume` for circles and spheres. Statistics and sorts: `sumInts`,
+`sumFloats`, `meanInts`, `meanFloats`, `minInt`, `maxInt`, `minFloat`,
+`maxFloat`, `rangeFloat`, `variance`, `stddev`, `sortFloats`, `sortInts`,
+`median`, `dotFloats` and `normFloats`, with the sorts in place. Vectors:
+`Vec2` and `Vec3` with addition, subtraction, multiplication and division by
+a scalar, `Dot`, `Cross`, `Len2`, `Len`, `Normalized` and `Show`, plus the
+free functions `distance2`, `distance3`, `angleBetween2` and `acosApprox`.
+
+`linspace` clamps a count below 1 to 1 and returns the start value for a
+count of 1. `arange` is half-open, so it stops before the stop value. An
+empty range or a zero step returns a zero length array, and a descending
+range uses a negative step. Elementwise float operations use the shorter
+length, and `dotFloats` and `matVecMul` do the same. `argmax` returns -1 for
+an empty array. For matrices, `det` returns 0 for a non-square or singular
+matrix, `solveInto` returns 0 on failure, `solve` returns zeros on failure
+and `matInverse` of a singular matrix gives zeros. The singularity test in
+`det` and `solveInto` is relative to the matrix scale, so a pivot counts as
+singular when its magnitude is below the largest absolute entry times
+`1e-12`, with zero guards, and a tiny well scaled system such as a diagonal
+matrix with `1e-13` on the diagonal is not reported singular. Statistics
+use population variance, which divides by `n`. `median` copies its input
+before sorting, so the caller array keeps its order, and empty array
+statistics return 0. `Normalized` on a zero vector returns the zero vector,
+and `angleBetween2` answers through `acosApprox`.
 
 ## Editor support
 
@@ -509,8 +549,8 @@ system assembler — we do not write an ELF encoder.
   alone, since substitution is textual and would repeat it. So is anything whose
   meaning depends on the frame it was written in -- a body containing a closure
   or a nested function, whose environment names that frame's slots -- along with
-  recursion, externs, aggregate parameters and results, and bodies over 24
-  statements.
+  recursion, externs, aggregate parameters and results, bodies over 24
+  statements, and a body that writes a parameter.
   A **counted loop whose body only accumulates loop-invariant amounts** is
   solved rather than run: `while (i < 20000000) { sum = sum + 82; i = i + 1; }`
   becomes `sum = sum + 82 * 20000000`. This is the limit of what LICM reaches on
@@ -529,6 +569,14 @@ system assembler — we do not write an ELF encoder.
   Remaining: full three-address evaluation, which only shows up when an operand
   is itself a call — that still needs a temp, because its value has to exist
   before the operator can read it.
+- **`f32` (done):** IEEE-754 binary32. Four bytes in a local, field or array
+  element, widened to binary64 in an XMM register for computation, and rounded
+  back on every arithmetic operation and every store. `int` widens to `f32` and
+  `f32` widens to `float`; `float` narrows to `f32` only with `(f32)x`, except
+  that an unsuffixed literal beside an `f32` takes that width. The inliner
+  refuses float-returning functions of either width, for the same reason it
+  refuses `float`: the splice has no XMM result slot. `extern` interop is not
+  implemented for `f32`.
 - **M9 (done):** **`float`** — IEEE-754 binary64, in XMM registers. Literals
   (`1.5`, `1e3`, `2E-2`), arithmetic, IEEE-correct comparison (a NaN is false
   against everything, including itself), explicit casts, float parameters and
@@ -728,6 +776,14 @@ question is, because picking the wrong answer is the expensive way to find out.
 Recorded because each was invisible at the default optimization level, and
 `make test` only ran `-O1`:
 
+- **A `float` parameter captured by a closure was never boxed.** The pass that
+  moves captured parameters into heap cells skipped floating-point ones, leaving
+  the parameter's raw bits in the slot. The closure's environment then treated
+  those bits as a box pointer, so `var g = (float x) => x + base;` crashed as
+  soon as it read `base` — dereferencing `0.5` as an address. A captured `f32`
+  had the mirror problem: its box holds a rounded binary64, but the read went
+  through the four-byte f32 path and took the low half of the mantissa. Both are
+  fixed, and the box is read at its real width.
 - **LICM hoisted expressions out of the loop that varied them.** The pass was
   handed a loop's body but never its step, so an induction variable looked
   invariant and `p * 2` was computed once, before the loop, and reused for every
@@ -965,9 +1021,10 @@ Recorded because each was invisible at the default optimization level, and
   "hello";` compiled, and reading `x` printed the string pointer's own bytes as an
   integer. The check an assignment has always made is now made here too, in the
   same order and with the same two exceptions: an int widens to a float because
-  that cannot lose a value, and a concrete value going to an interface boxes. So
-  `float f = 3` is `3`, and `int x = "hello"` is a `type_mismatch`.
-  `var_init` and `var_init_type` are the tests.
+  that cannot lose a value, and a concrete value going to an interface boxes.
+  (Two more lossless widenings — `int`→`f32` and `f32`→`float` — have since
+  joined that list.) So `float f = 3` is `3`, and `int x = "hello"` is a
+  `type_mismatch`. `var_init` and `var_init_type` are the tests.
 - **A string comparison in a condition compared pointers.** `gen_cond_branch`
   fast-paths a comparison of two pure operands into a raw integer `cmp` and a
   conditional jump, without asking what type it was comparing. The value path
@@ -1076,7 +1133,7 @@ started from; v2 slices 1–2 and part of slice 3 now sit on top of it.
 
 The two documents are kept side by side on purpose. v2 changes the language, not
 the backend, so the parts of v1 that carry over — the optimizer, the ABI, the
-diagnostics system, the 132 golden tests — are still the spec for the parts that
+diagnostics system, the 136 golden tests — are still the spec for the parts that
 do not change, and the diff between them is the reviewable part of the rewrite.
 
 ## License

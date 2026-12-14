@@ -241,6 +241,7 @@ static const Keyword KEYWORDS[] = {
     {"int", T_KW_INT},
     {"bool", T_KW_BOOL},
     {"float", T_KW_FLOAT},
+    {"f32", T_KW_F32},
     {"string", T_KW_STRING},
     {"void", T_KW_VOID},
     /* `auto` is a synonym for `var`, not a replacement: both spell the same

@@ -1,0 +1,188 @@
+// The `namespace math` matrix and vector API in lib/math.z: Matrix, the
+// matrix operations, det/solve/inverse, and Vec2/Vec3. Console prints floats
+// with %g, so every expected value below is hand-checked before it is pinned.
+
+int main() {
+    /* ---- Matrix construction, bounds, Fill, Show ---- */
+    // rows and cols clamp to at least 1
+    math.Matrix* clamped = new math.Matrix(0, -2);
+    Console.WriteLog(clamped.Rows());             // 1
+    Console.WriteLog(clamped.Cols());             // 1
+    Console.WriteLog(clamped.Get(-1, 0));         // 0 -- out of range reads 0
+    Console.WriteLog(clamped.Get(0, 99));         // 0
+    Console.WriteLog(clamped.Get(2, 2));          // 0
+    clamped.Set(0, 5, 7.0);                       // out of range: ignored
+    clamped.Set(-1, 0, 9.0);                      // out of range: ignored
+    Console.WriteLog(clamped.Get(0, 0));          // 0
+    clamped.Set(0, 0, 3.5);
+    Console.WriteLog(clamped.Get(0, 0));          // 3.5
+
+    math.Matrix* filledM = new math.Matrix(2, 3);
+    filledM.Fill(2.5);
+    Console.WriteLog(filledM.Show());             // 2.5 2.5 2.5 / 2.5 2.5 2.5
+
+    math.Matrix* ident = math.identityMatrix(3);
+    Console.WriteLog(ident.Show());               // 1 0 0 / 0 1 0 / 0 0 1
+
+    /* ---- basic operations on [[1,2],[3,4]] and [[5,6],[7,8]] ---- */
+    math.Matrix* a = new math.Matrix(2, 2);
+    a.Set(0, 0, 1.0); a.Set(0, 1, 2.0);
+    a.Set(1, 0, 3.0); a.Set(1, 1, 4.0);
+    math.Matrix* b = new math.Matrix(2, 2);
+    b.Set(0, 0, 5.0); b.Set(0, 1, 6.0);
+    b.Set(1, 0, 7.0); b.Set(1, 1, 8.0);
+
+    math.Matrix* summed = math.matAdd(a, b);
+    Console.WriteLog(summed.Show());              // 6 8 / 10 12
+    math.Matrix* scaled = math.matScale(a, 3.0);
+    Console.WriteLog(scaled.Show());              // 3 6 / 9 12
+    math.Matrix* transposed = math.matTranspose(a);
+    Console.WriteLog(transposed.Show());          // 1 3 / 2 4
+    math.Matrix* product = math.matmul(a, b);
+    Console.WriteLog(product.Show());             // 19 22 / 43 50
+
+    var vec = new float[2];
+    vec[0] = 1.0; vec[1] = 2.0;
+    var mv = math.matVecMul(a, vec);              // [1+4, 3+8]
+    Console.WriteLog(mv.length);                  // 2
+    Console.WriteLog(mv[0]);                      // 5
+    Console.WriteLog(mv[1]);                      // 11
+
+    math.Matrix* cloned = math.matClone(a);
+    cloned.Set(0, 0, 99.0);
+    Console.WriteLog(cloned.Get(0, 0));           // 99
+    Console.WriteLog(a.Get(0, 0));                // 1 -- clone is independent
+
+    /* ---- det, maxAbsEntry, pivotSingular ---- */
+    Console.WriteLog(math.det(a));                // -2
+    math.Matrix* singular = new math.Matrix(2, 2);
+    singular.Set(0, 0, 1.0); singular.Set(0, 1, 2.0);
+    singular.Set(1, 0, 2.0); singular.Set(1, 1, 4.0);
+    Console.WriteLog(math.det(singular));         // 0
+    math.Matrix* rect = new math.Matrix(2, 3);
+    Console.WriteLog(rect.Rows());                // 2
+    Console.WriteLog(rect.Cols());                // 3
+    Console.WriteLog(math.det(rect));             // 0 -- non-square
+    math.Matrix* tiny1 = new math.Matrix(1, 1);
+    tiny1.Set(0, 0, 1e-13);
+    Console.WriteLog(math.det(tiny1));            // 1e-13
+
+    Console.WriteLog(math.maxAbsEntry(a));        // 4
+    math.Matrix* negatives = new math.Matrix(2, 2);
+    negatives.Set(0, 0, -7.0); negatives.Set(0, 1, 1.0);
+    negatives.Set(1, 0, 2.0); negatives.Set(1, 1, 3.0);
+    Console.WriteLog(math.maxAbsEntry(negatives)); // 7
+
+    Console.WriteLog(math.pivotSingular(0.0, 5.0));      // true -- zero pivot
+    Console.WriteLog(math.pivotSingular(1e-13, 1.0));    // true -- tiny vs scale
+    Console.WriteLog(math.pivotSingular(1e-13, 1e-13));  // false -- tiny but well scaled
+    Console.WriteLog(math.pivotSingular(1.0, 0.0));      // true -- zero scale
+    Console.WriteLog(math.pivotSingular(2.0, 1.0));      // false
+
+    /* ---- solveInto / solve ---- */
+    // a * [1, 2] = [1 + 4, 3 + 8] = [5, 11]
+    var rhs = new float[2];
+    rhs[0] = 5.0; rhs[1] = 11.0;
+    var solution = new float[2];
+    Console.WriteLog(math.solveInto(a, rhs, solution)); // 1
+    Console.WriteLog(solution[0]);                // 1
+    Console.WriteLog(solution[1]);                // 2
+
+    var failed = new float[2];
+    failed[0] = 9.0; failed[1] = 9.0;
+    Console.WriteLog(math.solveInto(singular, rhs, failed)); // 0
+
+    var zeros = math.solve(singular, rhs);
+    Console.WriteLog(zeros[0]);                   // 0
+    Console.WriteLog(zeros[1]);                   // 0
+
+    // a tiny but well-scaled diagonal system is not singular:
+    // diag(1e-13) * [1, 2] = [1e-13, 2e-13]
+    math.Matrix* tinyDiag = new math.Matrix(2, 2);
+    tinyDiag.Set(0, 0, 1e-13); tinyDiag.Set(1, 1, 1e-13);
+    var tinyRhs = new float[2];
+    tinyRhs[0] = 1e-13; tinyRhs[1] = 2e-13;
+    var tinySol = new float[2];
+    Console.WriteLog(math.solveInto(tinyDiag, tinyRhs, tinySol)); // 1
+    Console.WriteLog(tinySol[0]);                 // 1
+    Console.WriteLog(tinySol[1]);                 // 2
+
+    /* ---- matInverse ---- */
+    // inverse of [[4,7],[2,6]] (det 10) is [[0.6,-0.7],[-0.2,0.4]]
+    math.Matrix* invertible = new math.Matrix(2, 2);
+    invertible.Set(0, 0, 4.0); invertible.Set(0, 1, 7.0);
+    invertible.Set(1, 0, 2.0); invertible.Set(1, 1, 6.0);
+    math.Matrix* inverse = math.matInverse(invertible);
+    Console.WriteLog(inverse.Get(0, 0));          // 0.6
+    Console.WriteLog(inverse.Get(0, 1));          // -0.7
+    Console.WriteLog(inverse.Get(1, 0));          // -0.2
+    Console.WriteLog(inverse.Get(1, 1));          // 0.4
+    math.Matrix* roundTrip = math.matmul(invertible, inverse);
+    Console.WriteLog(roundTrip.Show());           // 1 0 / 0 1
+
+    /* ---- Vec2 (operators: op_Add, op_Sub, op_Mul, op_Div) ---- */
+    var v1 = new math.Vec2(3.0, 4.0);
+    var v2 = new math.Vec2(1.0, 2.0);
+    Console.WriteLog(v1.x);                       // 3
+    Console.WriteLog(v1.y);                       // 4
+    Console.WriteLog(v2.x);                       // 1
+    Console.WriteLog(v2.y);                       // 2
+    var vadd = v1 + v2;
+    Console.WriteLog(vadd.Show());                // (4, 6)
+    var vsub = v1 - v2;
+    Console.WriteLog(vsub.Show());                // (2, 2)
+    var vmul = v1 * 2.0;
+    Console.WriteLog(vmul.Show());                // (6, 8)
+    var vdiv = v1 / 2.0;
+    Console.WriteLog(vdiv.Show());                // (1.5, 2)
+    Console.WriteLog(v1.Dot(&v2));                // 11
+    Console.WriteLog(v1.Cross(&v2));              // 2 -- 3*2 - 4*1
+    Console.WriteLog(v1.Len2());                  // 25
+    Console.WriteLog(v1.Len());                   // 5
+    var vnorm = v1.Normalized();
+    Console.WriteLog(vnorm.Show());               // (0.6, 0.8)
+    var vzero = new math.Vec2(0.0, 0.0);
+    var vnormZero = vzero.Normalized();
+    Console.WriteLog(vnormZero.Show());           // (0, 0)
+    Console.WriteLog(v1.Show());                  // (3, 4)
+
+    /* ---- Vec3 (operators: op_Add, op_Sub, op_Mul, op_Div) ---- */
+    var w1 = new math.Vec3(1.0, 2.0, 2.0);
+    var w2 = new math.Vec3(1.0, 0.0, 1.0);
+    Console.WriteLog(w1.x);                       // 1
+    Console.WriteLog(w1.y);                       // 2
+    Console.WriteLog(w1.z);                       // 2
+    var wadd = w1 + w2;
+    Console.WriteLog(wadd.Show());                // (2, 2, 3)
+    var wsub = w1 - w2;
+    Console.WriteLog(wsub.Show());                // (0, 2, 1)
+    var wmul = w1 * 3.0;
+    Console.WriteLog(wmul.Show());                // (3, 6, 6)
+    var wdiv = w1 / 2.0;
+    Console.WriteLog(wdiv.Show());                // (0.5, 1, 1)
+    Console.WriteLog(w1.Dot(&w2));                // 3
+    var wcross = w1.Cross(&w2);
+    Console.WriteLog(wcross.Show());              // (2, 1, -2)
+    Console.WriteLog(w1.Len2());                  // 9
+    Console.WriteLog(w1.Len());                   // 3
+    var wnorm = w1.Normalized();
+    Console.WriteLog(wnorm.Show());               // (0.333333, 0.666667, 0.666667)
+    var wzero = new math.Vec3(0.0, 0.0, 0.0);
+    var wnormZero = wzero.Normalized();
+    Console.WriteLog(wnormZero.Show());           // (0, 0, 0)
+    Console.WriteLog(w1.Show());                  // (1, 2, 2)
+
+    /* ---- distances and angles ---- */
+    Console.WriteLog(math.distance2(&v1, &v2));   // sqrt(8) = 2.82843
+    Console.WriteLog(math.distance3(&w1, &w2));   // sqrt(5) = 2.23607
+    var par1 = new math.Vec2(3.0, 4.0);
+    var par2 = new math.Vec2(6.0, 8.0);
+    Console.WriteLog(math.angleBetween2(&par1, &par2)); // 0 -- parallel
+    var east = new math.Vec2(1.0, 0.0);
+    var north = new math.Vec2(0.0, 1.0);
+    Console.WriteLog(math.angleBetween2(&east, &north)); // 1.57073 -- pi/2 approx
+    Console.WriteLog(math.acosApprox(0.0));       // 1.57073 -- pi/2 approx
+    Console.WriteLog(math.acosApprox(1.0));       // 0
+    Console.WriteLog(math.acosApprox(-1.0));      // 3.14159 -- pi
+    return 0;
+}

@@ -249,6 +249,7 @@ static Expr *parse_primary(Parser *p) {
                                ft->nparams == 1 ? "" : "s", n);
                 } else {
                     for (int i = 0; i < n; i++) {
+                        args[i] = coerce_value(p, ft->ptypes[i], args[i], args[i]->span);
                         if (!is_unk(args[i]->type) && !type_equals(args[i]->type, ft->ptypes[i]))
                             diag_error(args[i]->span,
                                        "argument %d of '%s' expects '%s' but got '%s'", i + 1, name,
@@ -379,10 +380,10 @@ static Expr *parse_primary(Parser *p) {
          * the two numeric types in the direction that is never implicit. A '('
          * followed by anything that is not a type keyword is just a grouped
          * expression, so the two are told apart by looking at the next token. */
-        if (is_kind(base_type_from_token(p, peek(p, 1)->kind), TK_INT) ||
-            is_kind(base_type_from_token(p, peek(p, 1)->kind), TK_F64)) {
+        Type *ct = base_type_from_token(p, peek(p, 1)->kind);
+        if (is_kind(ct, TK_INT) || type_is_float(ct)) {
             Span cspan = cur(p)->span;
-            Type *to = base_type_from_token(p, peek(p, 1)->kind);
+            Type *to = ct;
             advance(p); /* '(' */
             advance(p); /* the type */
             if (!match(p, T_RPAREN))
@@ -510,13 +511,13 @@ static Expr *parse_unary(Parser *p) {
             /* Negation works on a float -- it flips the sign bit, so -0.0 stays
              * distinct from 0.0 -- but bitwise not has no meaning for one. */
             int ok = t->kind == T_MINUS
-                         ? (is_kind(operand->type, TK_INT) || is_kind(operand->type, TK_F64))
+                         ? (is_kind(operand->type, TK_INT) || type_is_float(operand->type))
                          : is_kind(operand->type, TK_INT);
             if (!is_unk(operand->type) && !ok) {
                 diag_error(t->span, "cannot %s '%s'", what, type_name(p->ty, operand->type));
                 e->type = NULL;
-            } else if (is_kind(operand->type, TK_F64)) {
-                e->type = type_f64(p->ty);
+            } else if (type_is_float(operand->type)) {
+                e->type = operand->type;
             } else {
                 e->type = type_int(p->ty);
             }
@@ -816,14 +817,17 @@ static Expr *parse_expr(Parser *p) {
              * rather than the whole expression being retyped. `f += 1` is
              * therefore float arithmetic, and `i += 1.5` is an error rather
              * than a silent truncation. */
-            if (is_kind(lhs->type, TK_F64) &&
+            if (type_is_float(lhs->type) &&
                 (bop == T_PLUS || bop == T_MINUS || bop == T_STAR || bop == T_SLASH)) {
-                if (!is_kind(rhs->type, TK_F64) && !is_unk(rhs->type) &&
-                    !is_kind(rhs->type, TK_INT))
+                if (!type_is_float(rhs->type) && !is_unk(rhs->type) && !is_kind(rhs->type, TK_INT))
                     diag_error(span, "operator %s= requires 'float' or 'int' operands",
                                token_kind_name(bop));
+                else if (type_is_f32(lhs->type) && is_kind(rhs->type, TK_F64) && rhs->kind != E_F64)
+                    diag_error(span,
+                               "cannot narrow 'float' to 'f32' in a compound assignment "
+                               "without losing precision; write '(f32)' if that is what you want");
                 else
-                    rhs = make_cvt(p, type_f64(p->ty), rhs, span);
+                    rhs = coerce_value(p, lhs->type, rhs, span);
                 e->rhs = rhs;
                 e->type = lhs->type;
                 return e;
@@ -853,6 +857,12 @@ static Expr *parse_expr(Parser *p) {
                 e->type = lhs->type;
                 return e;
             }
+            if (type_is_f32(lhs->type) && is_kind(rhs->type, TK_F64) && rhs->kind == E_F64) {
+                rhs = make_cvt(p, lhs->type, rhs, span);
+                e->rhs = rhs;
+                e->type = lhs->type;
+                return e;
+            }
             if (!type_assignable(lhs->type, rhs->type) && !is_unk(lhs->type) &&
                 !is_unk(rhs->type)) {
                 /* Name the cast that would work, when there is one: "cannot
@@ -861,6 +871,11 @@ static Expr *parse_expr(Parser *p) {
                     diag_error(span,
                                "cannot assign 'float' to 'int' without losing precision; write "
                                "'(int)' if that is what you want",
+                               type_name(p->ty, rhs->type), type_name(p->ty, lhs->type));
+                else if (type_is_f32(lhs->type) && is_kind(rhs->type, TK_F64))
+                    diag_error(span,
+                               "cannot assign 'float' to 'f32' without losing precision; write "
+                               "'(f32)' if that is what you want",
                                type_name(p->ty, rhs->type), type_name(p->ty, lhs->type));
                 else {
                     note_missing_class_pointer(p, lhs->type, rhs->type);

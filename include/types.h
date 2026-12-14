@@ -50,6 +50,14 @@ typedef enum {
      * It only ever appears as a parameter type, and only for a built-in. There
      * is no way to write it, name it or declare a variable of it. */
     TK_ANY,
+    /* An IEEE-754 binary32. Four bytes of storage, held in an XMM register
+     * while it is computed. A value is widened to binary64 on load and rounded
+     * back on store, so every assignment rounds to single precision.
+     *
+     * Appended rather than placed beside TK_F64: type_kind_code exports these
+     * numbers to the standard library's TYPE_* constants, so an existing kind's
+     * code must never move. TYPE_F32 is 14. */
+    TK_F32,
 } TypeKind;
 
 typedef struct Type Type;
@@ -115,6 +123,11 @@ struct Type {
     Type **ptypes;
     int nparams;
     Type *ret;
+    /* Set on the pointer a `for (auto& b : s)` over a string binds the loop
+     * variable to. Dereferencing it reads one byte rather than eight, because
+     * the address it holds is a string element and the neighbours past it are
+     * other bytes. Ordinary `int*` values do not carry it. */
+    int str_byte_ptr;
 };
 
 /* Owns all Type/StructDef objects for one compilation (arena-backed). */
@@ -124,6 +137,7 @@ typedef struct {
     Type *t_int;
     Type *t_bool;
     Type *t_f64;
+    Type *t_f32;
     Type *t_string;
     Type *t_any;
     StructDef **structs;
@@ -148,6 +162,7 @@ Type *type_void(TypeCtx *ctx);
 Type *type_int(TypeCtx *ctx);
 Type *type_bool(TypeCtx *ctx);
 Type *type_f64(TypeCtx *ctx);
+Type *type_f32(TypeCtx *ctx);
 Type *type_string(TypeCtx *ctx);
 /* The `a` of a built-in signature. See TK_ANY. */
 Type *type_any(TypeCtx *ctx);
@@ -307,19 +322,23 @@ int type_size(Type *t);
 int type_align(Type *t);
 int type_equals(Type *a, Type *b);
 int type_assignable(Type *dst, Type *src); /* equality, or anything to an interface */
-int type_is_scalar(Type *t);               /* 8-byte value that fits in rax */
+int type_is_scalar(Type *t); /* one-slot value: int, bool, float, f32, string, pointer */
 
 /* 1 for the IEEE-754 types, which travel in XMM registers and answer to
  * different instructions than everything else. The optimizer branches on this
  * constantly, so it is worth one predicate rather than a comparison at each
  * site. */
 int type_is_float(Type *t);
+/* True for `f32` specifically, which is stored in four bytes. */
+int type_is_f32(Type *t);
 
-/* The type an arithmetic or comparison operand takes part as. A `float` operand
- * makes the whole expression a `float`; an `int` operand leaves it an `int`.
- * The conversion is then materialized by the parser as an explicit node rather
- * than being implicit in the code generator, so there is exactly one place that
- * decides how a widening happens. */
+/* The type two arithmetic operands compute at, ignoring literals: a `float`
+ * operand makes the result `float`, otherwise an `f32` operand makes it `f32`,
+ * otherwise `int`. The parser layers the literal rule on top -- an unsuffixed
+ * float literal beside an `f32` takes that width -- and materializes the
+ * conversion as an explicit node rather than leaving it implicit in the code
+ * generator, so there is exactly one place that decides how a widening
+ * happens. */
 Type *type_arith_result(TypeCtx *ctx, Type *a, Type *b);
 
 /* 1 for a value that can be called: a plain function pointer, a bound method,

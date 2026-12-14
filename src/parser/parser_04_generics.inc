@@ -593,9 +593,9 @@ static Expr *parse_call(Parser *p, char *name, Span span, int via_surface) {
          * real error has been reported. Saying anything about it here is a
          * second complaint about one mistake, and it buries the first. */
         if (!is_unk(at0) && !is_kind(at0, TK_INT) && !is_kind(at0, TK_BOOL) &&
-            !is_kind(at0, TK_STRING) && !is_kind(at0, TK_F64)) {
+            !is_kind(at0, TK_STRING) && !type_is_float(at0)) {
             diag_error_code(span, "type_mismatch",
-                            "'%s' expects 'int', 'bool', 'float' or 'string' but got '%s'",
+                            "'%s' expects 'int', 'bool', 'float', 'f32' or 'string' but got '%s'",
                             PRINT_SURFACE, type_name(p->ty, at0));
         }
         e->type = type_void(p->ty);
@@ -727,7 +727,7 @@ static Expr *parse_call(Parser *p, char *name, Span span, int via_surface) {
                 }
             }
             if (strcmp(name, "hold") == 0 && n == 1 && !is_unk(args[0]->type) &&
-                !is_kind(args[0]->type, TK_INT) && !is_kind(args[0]->type, TK_F64))
+                !is_kind(args[0]->type, TK_INT) && !type_is_float(args[0]->type))
                 diag_error(args[0]->span,
                            "argument 1 of 'hold' expects a number of seconds but got '%s'",
                            type_name(p->ty, args[0]->type));
@@ -820,6 +820,9 @@ static Expr *parse_call(Parser *p, char *name, Span span, int via_surface) {
          * in, so the conversion is made before the types are compared. */
         if (is_kind(s->ptypes[i], TK_IFACE) && !is_kind(args[i]->type, TK_IFACE))
             args[i] = to_iface(p, args[i], s->ptypes[i], args[i]->span);
+        /* The same implicit conversions an assignment allows: an int widens to
+         * a float, and an unsuffixed float literal rounds into an f32. */
+        args[i] = coerce_value(p, s->ptypes[i], args[i], args[i]->span);
         if (!is_unk(args[i]->type) && !is_unk(s->ptypes[i]) &&
             !type_equals(args[i]->type, s->ptypes[i])) {
             /* Every wrong argument is reported -- fixing one and rebuilding to
@@ -1076,6 +1079,7 @@ static Expr *parse_postfix(Parser *p, Expr *e) {
                         if (is_kind(im->sig->ptypes[i], TK_IFACE) &&
                             !is_kind(args[i]->type, TK_IFACE))
                             args[i] = to_iface(p, args[i], im->sig->ptypes[i], args[i]->span);
+                        args[i] = coerce_value(p, im->sig->ptypes[i], args[i], args[i]->span);
                         if (!is_unk(args[i]->type) && !is_unk(im->sig->ptypes[i]) &&
                             !type_equals(args[i]->type, im->sig->ptypes[i]))
                             diag_error(args[i]->span,
@@ -1215,6 +1219,7 @@ static Expr *parse_postfix(Parser *p, Expr *e) {
                                m->nparams == 1 ? "" : "s", nargs);
                 } else {
                     for (int i = 0; i < nargs; i++) {
+                        args[i + 1] = coerce_value(p, m->ptypes[i], args[i + 1], args[i + 1]->span);
                         if (!is_unk(args[i + 1]->type) && !is_unk(m->ptypes[i]) &&
                             !type_equals(args[i + 1]->type, m->ptypes[i])) {
                             diag_error(args[i + 1]->span,
@@ -1539,6 +1544,8 @@ static Expr *parse_new_args(Parser *p, Span start, Type *st, const char *written
             Field *f = &st->sdef->fields[i];
             if (f->is_prop)
                 continue;
+            if (fi < n)
+                args[fi] = coerce_value(p, f->type, args[fi], args[fi]->span);
             if (fi < n && !is_unk(args[fi]->type) && !type_equals(args[fi]->type, f->type)) {
                 diag_error(args[fi]->span, "field '%s' expects '%s' but got '%s'", f->name,
                            type_name(p->ty, f->type), type_name(p->ty, args[fi]->type));
@@ -1838,6 +1845,7 @@ static Expr *parse_variant_call(Parser *p, VariantDef *vd, UnionDef *owner, cons
                    vd->nfields == 1 ? "" : "s", n);
     } else {
         for (int i = 0; i < n; i++) {
+            args[i] = coerce_value(p, vd->fields[i].type, args[i], args[i]->span);
             if (!is_unk(args[i]->type) && !type_equals(args[i]->type, vd->fields[i].type)) {
                 diag_error(args[i]->span, "field '%s' expects '%s' but got '%s'",
                            vd->fields[i].name, type_name(p->ty, vd->fields[i].type),

@@ -1,0 +1,11 @@
+// Calling imported float-returning functions from another function.
+//
+// Regression: the inliner spliced a float result through an integer slot, so
+// `passthrough` printed 0 at -O1 while working at -O0. `x` is a plain variable
+// on purpose: a call argument is refused by the inliner, which would hide this.
+import "lib/float_inline.z";
+
+float passthrough(float x) => scale(x);
+
+Console.WriteLog(passthrough(3.0));   // 6
+Console.WriteLog(scale(2.5));         // 5

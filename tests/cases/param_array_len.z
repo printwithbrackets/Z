@@ -1,0 +1,75 @@
+// A parameter that is reassigned before it sizes a new array has to be the
+// value the allocation uses. Substituting the caller's argument into every
+// reference is only valid for a parameter the body never writes: the write
+// would land on the argument expression and later reads would still see the
+// original value, so `new float[count]` allocated the argument's length.
+//
+// The zero case is the one that makes it obvious: the guard raises count to 1,
+// but the allocation still saw 0, and storing a[0] then wrote out of bounds.
+//
+// The same guard has to fire for every way a body can write a parameter, not
+// only a plain assignment: a postfix increment, a compound assignment, and a
+// write through the parameter's address taken with `&`.
+
+float[] lower_bound(int count) {
+    if (count < 1) { count = 1; }
+    var a = new float[count];
+    a[0] = 2.5;
+    return a;
+}
+
+float[] upper_bound(int count) {
+    if (count > 3) { count = 3; }
+    var a = new float[count];
+    a[count - 1] = 7.0;
+    return a;
+}
+
+int[] bumped(int count) {
+    count++;
+    var a = new int[count];
+    a[0] = 11;
+    return a;
+}
+
+int[] grown(int count) {
+    count += 2;
+    var a = new int[count];
+    a[count - 1] = 22;
+    return a;
+}
+
+int[] via_ptr(int count) {
+    var p = &count;
+    *p = 4;
+    var a = new int[count];
+    a[0] = 33;
+    return a;
+}
+
+int main() {
+    var z = lower_bound(0);
+    Console.WriteLog(z.length);
+    Console.WriteLog(z[0]);
+
+    var p = lower_bound(4);
+    Console.WriteLog(p.length);
+    Console.WriteLog(p[0]);
+
+    var s = upper_bound(10);
+    Console.WriteLog(s.length);
+    Console.WriteLog(s[2]);
+
+    var b = bumped(2);
+    Console.WriteLog(b.length);
+    Console.WriteLog(b[0]);
+
+    var g = grown(1);
+    Console.WriteLog(g.length);
+    Console.WriteLog(g[2]);
+
+    var v = via_ptr(1);
+    Console.WriteLog(v.length);
+    Console.WriteLog(v[0]);
+    return 0;
+}
