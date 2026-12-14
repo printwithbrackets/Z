@@ -410,6 +410,7 @@ int main(int argc, char **argv) {
         "optional_semi_forward",
         "optional_semi_user_type",
         "generic_field_dup",
+        "param_array_len",
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
         snprintf(path, sizeof path, "%s/%s.z", case_dir, cases[i]);
