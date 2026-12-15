@@ -454,6 +454,7 @@ int main(int argc, char **argv) {
         "capture_read_fastpaths",
         "capture_param_spill",
         "capture_drop_box",
+        "lambda_borrowed_return",
         "lambda_drops",
         "assign_index_once",
         "inline_match_arm",

@@ -429,6 +429,19 @@ static Expr *parse_lambda(Parser *p, Span span) {
     } else {
         Expr *value = parse_expr(p);
         ret = is_unk(value->type) ? type_int(p->ty) : value->type;
+        /* A returned string is handed to the caller, so it has to be a value
+         * nothing else holds -- exactly what a statement `return` does. Building
+         * this return by hand and skipping the copy handed the caller the
+         * captured local's or the class field's own bytes, and the caller
+         * releasing its temporary freed them under the owner still reading them.
+         *
+         * The copy goes on here, before captures are rewritten below, so the
+         * argument inside the dup is the reference the rewrite then turns into
+         * `*env[i]`. The borrowed check would still recognise that rewrite --
+         * a dereference counts as borrowed -- but wrapping first keeps this
+         * path identical to the statement one rather than depending on it. */
+        value = own_string_copy(p, value);
+        value = claim_string_value(value);
         Stmt *ret_st = new_stmt(p, S_RETURN, span);
         ret_st->expr = value;
         Stmt **items = arena_alloc_array(p->arena, 1, sizeof(Stmt *));

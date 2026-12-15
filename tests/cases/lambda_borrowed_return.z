@@ -1,0 +1,49 @@
+// An expression-bodied lambda returning a borrowed string hands the caller a copy.
+//
+// The block form already did this, because its `return` goes through the same
+// copy a declared function uses. The expression form built its return by hand
+// and skipped it, so `() => b.label` handed out the class field itself and
+// `() => s` handed out the captured local itself. The caller treats a call
+// result as a fresh temporary and releases it at the end of the statement, which
+// freed bytes the field and the local still pointed at, so reading either one
+// again was a heap-use-after-free under AddressSanitizer.
+//
+// Every string here is built by concatenation, so it owns heap bytes. A literal
+// would not show this: literals are static data and releasing one is a no-op.
+
+class Box {
+    string label;
+    Box(string s) { label = s; }
+    ~Box() { label = ""; }
+}
+
+int main() {
+    // A class field, read again after the call result was released.
+    {
+        var b = new Box("hello-" + "field");
+        var h = () => b.label;
+        Console.WriteLog(h()); // hello-field
+        Console.WriteLog(b.label); // hello-field
+    }
+    Console.WriteLog("past the field scope");
+
+    // A captured string local, read again after the call result was released.
+    {
+        var s = "hello-" + "local";
+        var h = () => s;
+        Console.WriteLog(h()); // hello-local
+        Console.WriteLog(s); // hello-local
+    }
+    Console.WriteLog("past the local scope");
+
+    // The block form, which already copied, keeps working.
+    {
+        var b = new Box("hello-" + "block");
+        var h = () => { return b.label; };
+        Console.WriteLog(h()); // hello-block
+        Console.WriteLog(b.label); // hello-block
+    }
+    Console.WriteLog("done");
+
+    return 0;
+}

@@ -59,12 +59,12 @@ int main() {
     }
     Console.WriteLog("past the second string scope"); // reached
 
-    // A captured class is deliberately *not* here. `var h = () => b.label;`
-    // hands out the object's own field, and releasing the temporary after
-    // `Console.WriteLog(h())` frees it, so the destructor frees it again. That
-    // aliasing is a separate defect; marking the class receiver boxed in
-    // `build_drops` is what makes the destructor run at all, and leaving that
-    // unmarked is what keeps this case a leak instead of a use-after-free.
+    // A captured class returning its own string field is covered by
+    // lambda_borrowed_return.z instead: `var h = () => b.label;` used to hand
+    // out the field itself, so releasing the temporary after
+    // `Console.WriteLog(h())` freed bytes the field still pointed at and the
+    // destructor freed them again. The expression lambda copies on return now,
+    // the same way a statement return does.
 
     // A captured struct with a destructor.
     {
