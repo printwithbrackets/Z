@@ -1493,7 +1493,7 @@ slice 3. Specifically, all of the following is real and tested today, and stays:
 - modules via `import`, `extern`/`export` C interop
 - the full optimizer ladder, DWARF, the diagnostics system with did-you-mean and
   three output formats
-- 295 checks in all, with `make test-all` green across four `-O` levels
+- 300 checks in all, with `make test-all` green across four `-O` levels
 
 **Destructors, partially.** `~Type()` is parsed, registered, and expanded into
 calls at the end of a scope. What works, and is tested:
@@ -1510,7 +1510,12 @@ calls at the end of a scope. What works, and is tested:
 - a struct with no destructor of its own tears down its owning fields at scope
   exit, field by field in reverse declaration order and recursing into a nested
   owning struct, and storing a borrowed owning struct in a new local deep-copies
-  its string fields so two locals never release one allocation
+  its string fields so two locals never release one allocation. The exception is
+  a source whose index cannot be rebuilt without evaluating the index more than
+  once, such as a call in the index: that copy borrows the fields and releases
+  nothing at scope exit, so the source stays the owner. A captured owning struct
+  is also left unreleased when its scope ends, because the capture cell holds
+  the same bytes and a closure over it can escape that scope
 - a positional struct or union literal copies a string field or payload it is
   given, including an `Ok(...)` or `Err(...)` payload, so the field owns its
   bytes after the statement that made the temporary ends

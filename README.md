@@ -48,12 +48,12 @@ reachable only through one of those, are all still live at exit. Leaks are the
 safe direction to be wrong in, which is why the frees are wired up per type
 rather than all at once.
 
-Leaks are also the only thing the suite is not clean of. The suite is 295 checks.
-Only the seven cases in `tests/leaks/` are built with AddressSanitizer and run
+Leaks are also the only thing the suite is not clean of. The suite is 300 checks.
+Only the eleven cases in `tests/leaks/` are built with AddressSanitizer and run
 with leak detection on, and they assert that no string allocation is still live
-at exit and that the sanitizer reported no error. The other 288 are not run
+at exit and that the sanitizer reported no error. The other 289 are not run
 under ASan at all, so "the suite is clean under ASan" is a statement about those
-seven and not about the rest. And it is a statement about the suite rather than
+eleven and not about the rest. And it is a statement about the suite rather than
 about the language:
 a program outside it can release a captured string's cell instead of its string,
 or hand an already-released field to a destructor. Both are known, and each is
@@ -68,7 +68,12 @@ function. A struct with no destructor of its own now tears down its owning
 fields at scope exit, field by field in reverse declaration order and
 recursing into a nested owning struct. Storing a borrowed owning struct in a
 new local deep-copies its string fields, so two locals never release one
-allocation. The class form still does not tear down: a class with owning
+allocation, except when the source index cannot be rebuilt without running
+its index expression more than once (a call in the index): that copy borrows
+the fields and does not release them at scope exit, so the source stays the
+owner. A captured owning struct is likewise left unreleased at the creator
+scope exit, because the capture cell holds the same bytes and a closure over
+it can escape. The class form still does not tear down: a class with owning
 fields and no destructor of its own still leaks those fields, and a captured
 class handle is deliberately left unmarked `boxed`, so its destructor is
 never reached and the object leaks rather than double-freeing an aliased
@@ -1151,7 +1156,7 @@ started from; v2 slices 1–2 and part of slice 3 now sit on top of it.
 
 The two documents are kept side by side on purpose. v2 changes the language, not
 the backend, so the parts of v1 that carry over — the optimizer, the ABI, the
-diagnostics system, the 295 checks in the suite — are still the spec for the parts that
+diagnostics system, the 300 checks in the suite — are still the spec for the parts that
 do not change, and the diff between them is the reviewable part of the rewrite.
 
 ## License

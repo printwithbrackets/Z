@@ -454,6 +454,7 @@ int main(int argc, char **argv) {
         "capture_read_fastpaths",
         "capture_param_spill",
         "capture_drop_box",
+        "struct_capture_escape",
         "lambda_borrowed_return",
         "lambda_drops",
         "assign_index_once",
@@ -1601,9 +1602,17 @@ int main(int argc, char **argv) {
      * container is still live at exit and the report is not empty. Only the
      * string blocks are asserted about, which is the part a container's
      * destructor is responsible for. */
-    static const char *leaks[] = {
-        "vec_string",      "map_string",          "vec_grow_owned",           "map_rehash_owned",
-        "nested_reassign", "struct_string_field", "struct_field_drop_no_dtor"};
+    static const char *leaks[] = {"vec_string",
+                                  "map_string",
+                                  "vec_grow_owned",
+                                  "map_rehash_owned",
+                                  "nested_reassign",
+                                  "struct_string_field",
+                                  "struct_field_drop_no_dtor",
+                                  "struct_copy_prop",
+                                  "struct_copy_ternary",
+                                  "struct_copy_index_call",
+                                  "struct_reassign_owned"};
     const char *lk_dir = "tests/leaks";
     if (asan_available(zq)) {
         char leak_out[256];

@@ -43,6 +43,13 @@ typedef struct Var {
     int is_synth;   /* compiler-generated, or in a body we never see: not warnable */
     Span decl_span; /* where the name was written, for diagnostics */
     int needs_drop; /* the type owns something, so the scope must destroy it */
+    /* The stored value is a borrowed no-destructor owning struct that the
+     * deep copy could not rebuild (an index it cannot clone), so this local
+     * does not own its fields and the destructor pass must not release them:
+     * the source still owns them and releases them itself. Set at the
+     * declaration and at each plain assignment, from the value actually
+     * stored, so the proven case keeps its drops. */
+    int no_field_drops;
     /* Set once `move` has taken this variable's value. Reading it afterwards is
      * a diagnostic rather than a read of whatever the slot holds now, because
      * "use after move" and "read a null" are the same bug with two very

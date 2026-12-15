@@ -751,13 +751,16 @@ static int struct_needs_field_drops(Type *t) {
 /* Whether a struct type can be rebuilt field by field for the copy above.
  *
  * Bail-outs keep this a rewrite of shapes the literal already expresses:
- * an incomplete type has no final field list yet, a property's backing
- * field is not a positional constructor argument so a literal would zero
- * it, and a type parameter is not settled until monomorphization has
- * substituted it. A by-value recursive struct cannot exist, so the walk
+ * an incomplete type has no final field list yet, and a type parameter is
+ * not settled until monomorphization has substituted it. A property's
+ * backing field is not a positional constructor argument, so a written
+ * literal zeroes it, but the copy below marks its literal `lit_all_fields`
+ * and carries every field, backing fields included, so a property-bearing
+ * type rebuilds like any other and neither drops the property's value nor
+ * aliases it. A by-value recursive struct cannot exist, so the walk
  * terminates on its own. */
 static int struct_copy_tree_ok(Type *t) {
-    if (!is_kind(t, TK_STRUCT) || t->sdef == NULL || !t->sdef->complete || t->sdef->nprops > 0)
+    if (!is_kind(t, TK_STRUCT) || t->sdef == NULL || !t->sdef->complete)
         return 0;
     for (int i = 0; i < t->sdef->nfields; i++) {
         Type *ft = t->sdef->fields[i].type;
@@ -828,16 +831,14 @@ static Expr *clone_place(Parser *p, Expr *e) {
 static Expr *deep_struct_copy(Parser *p, Expr *src) {
     Type *t = src->type;
     StructDef *sd = t->sdef;
-    int nreal = 0;
-    for (int i = 0; i < sd->nfields; i++)
-        if (!sd->fields[i].is_prop)
-            nreal++;
-    Expr **args = arena_alloc_array(p->arena, (size_t)(nreal > 0 ? nreal : 1), sizeof(Expr *));
+    /* Every field, property backing fields included: the literal this builds
+     * is marked `lit_all_fields`, so codegen stores each argument at its
+     * field instead of zeroing the backing fields a written literal skips. */
+    Expr **args =
+        arena_alloc_array(p->arena, (size_t)(sd->nfields > 0 ? sd->nfields : 1), sizeof(Expr *));
     int fi = 0;
     for (int i = 0; i < sd->nfields; i++) {
         Field *f = &sd->fields[i];
-        if (f->is_prop)
-            continue;
         Expr *ref = clone_place(p, src);
         if (ref == NULL)
             return src;
@@ -859,19 +860,75 @@ static Expr *deep_struct_copy(Parser *p, Expr *src) {
     lit->name = arena_strdup(p->arena, sd->name);
     lit->args = args;
     lit->nargs = fi;
+    lit->lit_all_fields = 1;
     lit->type = t;
     return lit;
+}
+
+/* Whether a value already run through `own_struct_copy` for a slot of type
+ * `dst` still only borrows its owning fields, so a local holding it must not
+ * release them at scope exit. A place that reaches here was not rebuilt, so
+ * either its type cannot be rebuilt at all or its index cannot be cloned
+ * without evaluating it once per field. A ternary is unproven when either
+ * branch is, and a literal when any struct argument is, because the literal
+ * memcpy's that argument's bytes into the field. Anything else -- a literal,
+ * a call, a `move` -- produces a value nothing else names, exactly as
+ * `own_struct_copy` already assumes. Read only on values the copy has had
+ * its chance at, which is what makes a remaining place a borrow rather than
+ * a fresh value. */
+static int struct_value_unproven(Type *dst, Expr *e) {
+    if (e == NULL || dst == NULL || !struct_needs_field_drops(dst))
+        return 0;
+    if (!type_equals(dst, e->type))
+        return 0;
+    switch (e->kind) {
+    case E_VAR:
+    case E_FIELD:
+    case E_INDEX:
+    case E_DEREF:
+        return 1;
+    case E_TERNARY:
+        return struct_value_unproven(dst, e->rhs) ||
+               (e->args != NULL && e->nargs > 0 ? struct_value_unproven(dst, e->args[0]) : 0);
+    case E_STRUCTLIT:
+        for (int i = 0; i < e->nargs; i++)
+            if (struct_value_unproven(e->args[i]->type, e->args[i]))
+                return 1;
+        return 0;
+    default:
+        return 0;
+    }
 }
 
 /* The value to store into a struct slot of a type in
  * `struct_needs_field_drops`: a rebuilt copy when `e` is a borrowed struct
  * value, and `e` itself otherwise (a literal or a call already produces a
- * value nothing else names). */
+ * value nothing else names). A ternary rebuilds per branch, because only
+ * the taken branch runs, so each branch is copied on its own and the
+ * condition is still evaluated exactly once. A ternary with a branch the
+ * copy cannot rebuild is returned unchanged, and the caller marks the
+ * destination unproven instead, so the copy decision and the drop decision
+ * stop disagreeing. */
 static Expr *own_struct_copy(Parser *p, Type *dst, Expr *e) {
     if (e == NULL || dst == NULL || !struct_needs_field_drops(dst))
         return e;
     if (!type_equals(dst, e->type) || !struct_copy_tree_ok(dst))
         return e;
+    if (e->kind == E_TERNARY) {
+        Expr *then_e = own_struct_copy(p, dst, e->rhs);
+        Expr *else_e = e->args != NULL && e->nargs > 0 ? own_struct_copy(p, dst, e->args[0]) : NULL;
+        if (struct_value_unproven(dst, then_e) || struct_value_unproven(dst, else_e))
+            return e;
+        Expr *n = new_expr(p, E_TERNARY, e->span);
+        *n = *e;
+        n->rhs = then_e;
+        if (else_e != NULL) {
+            Expr **nargs = arena_alloc_array(p->arena, 1, sizeof(Expr *));
+            nargs[0] = else_e;
+            n->args = nargs;
+        }
+        return n;
+    }
     if (e->kind != E_VAR && e->kind != E_FIELD && e->kind != E_INDEX && e->kind != E_DEREF)
         return e;
     if (clone_place(p, e) == NULL)
@@ -951,6 +1008,43 @@ static Expr *parse_expr(Parser *p) {
              * at scope exit -- which needs this store to own them, the
              * way a string store dup's borrowed bytes above. */
             e->rhs = own_struct_copy(p, lhs->type, e->rhs);
+            /* A no-destructor owning struct destination releases its old
+             * fields on reassignment, after the new value has been evaluated
+             * (codegen orders the release between the evaluation and the
+             * store, so `c = new H(c.s)` still reads the old value and
+             * `c = c` releases only the bytes the deep copy above replaced).
+             * The release is set only when both halves are proven: the
+             * destination is a plain local that owns its fields (not a
+             * parameter, which is a borrow, and not a local already holding
+             * an unproven borrow, whose old fields belong to its source),
+             * and the stored value owns its own fields. When the stored
+             * value is unproven the old fields leak instead, which is the
+             * smaller fault. The destination local's drop suppression is
+             * restated from the value actually stored, so a proven store
+             * re-enables its drops and an unproven one disables them. A
+             * field or element store restates only suppression, on the root
+             * local, because one borrowed field makes the whole local's
+             * field-by-field teardown unsound while the other fields stay
+             * owned by their source. */
+            if (struct_needs_field_drops(lhs->type)) {
+                Expr *root = lhs;
+                while (root != NULL &&
+                       (root->kind == E_FIELD || root->kind == E_INDEX || root->kind == E_DEREF))
+                    root = root->lhs;
+                Var *dstv = root != NULL && root->kind == E_VAR && root->name != NULL
+                                ? lookup_var(p, root->name)
+                                : NULL;
+                int unproven = struct_value_unproven(lhs->type, e->rhs);
+                if (lhs->kind == E_VAR && dstv != NULL && !dstv->is_param && !unproven &&
+                    !dstv->no_field_drops)
+                    e->frees_old_struct = 1;
+                if (dstv != NULL) {
+                    if (lhs->kind == E_VAR)
+                        dstv->no_field_drops = unproven;
+                    else if (unproven)
+                        dstv->no_field_drops = 1;
+                }
+            }
             /* Releasing the destination's old value is only right when the new
              * value is a different allocation. `str_buf_append` is the one
              * builtin that hands back its first argument unchanged whenever the

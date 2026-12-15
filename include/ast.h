@@ -117,6 +117,19 @@ struct Expr {
      * stops being owned by anyone. Set by the parser alongside the copy, so both
      * halves of "a string slot owns exactly one value" live in one decision. */
     int frees_old;
+    /* E_ASSIGN storing a no-destructor owning struct: the destination's old
+     * owning fields have to be released after the new value is evaluated and
+     * before the memcpy overwrites them, because the struct has no destructor
+     * to do it and overwriting the bytes is the only other way they stop being
+     * owned by anyone. Set by the parser only when the destination was proven
+     * to own its fields and the stored value was proven to own its own, so
+     * releasing the old ones cannot free the new value's bytes. */
+    int frees_old_struct;
+    /* E_STRUCTLIT built by the parser's deep struct copy rather than written
+     * by the user: its arguments are every field in declaration order,
+     * property backing fields included, where a written literal carries only
+     * the real fields and codegen zeroes the rest. */
+    int lit_all_fields;
     /* Set on a fresh string value that a store or a `return` has taken over, so
      * the code generator does not also release it as a temporary. The two are the
      * same value and it has exactly one owner: the slot, or the caller. */

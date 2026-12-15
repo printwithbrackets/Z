@@ -1,0 +1,31 @@
+// BUG-8(a): copying a no-destructor owning struct that has an auto-property
+// must deep-copy (property backing fields included), so the copy scope
+// releasing its fields cannot free the source's allocation. Before the fix
+// the copy decision bailed on any property-bearing type while the drop
+// decision still freed every field, which was a heap-use-after-free reading
+// the source after the copy scope ended.
+//
+// The heap array at the top of main is there for the harness rather than the
+// program: a heap array has no free yet, so its block is still live at exit
+// and LeakSanitizer has a report to make.
+struct H {
+    string s;
+    string Label { get; set; }
+}
+
+int main() {
+    var scratch = new int[2];
+    scratch[0] = 1;
+    Console.WriteLog(scratch.length);
+    var a = new H("prop" + "1");
+    a.Label = "lab" + "1";
+    {
+        var b = a;
+        Console.WriteLog(b.s);
+        Console.WriteLog(b.Label);
+    }
+    Console.WriteLog(a.s);
+    Console.WriteLog(a.Label);
+    Console.WriteLog("done");
+    return 0;
+}

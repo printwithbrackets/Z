@@ -275,10 +275,24 @@ static Stmt *build_drops(Parser *p, Scope *sc, Span span, const Span *limit) {
              * from here -- that stays as it is, because a captured class
              * receiver is deliberately not marked boxed below and a
              * destructor reached through one can free a field a closure
-             * still aliases. A struct value sitting in a frame slot (or
-             * a capture cell holding a copy of its bytes) has exactly one
-             * owner, so its owning fields can be released outright. */
-            if (!sd->is_class) {
+             * still aliases. A struct value sitting in a frame slot has
+             * exactly one owner, so its owning fields can be released
+             * outright -- with two exceptions where the bytes in the slot
+             * name an allocation someone else owns or may still read.
+             *
+             * A captured struct is not dropped here. Its cell holds a copy
+             * of the same bytes, and a closure over it can escape the
+             * creator scope, so releasing the fields at creator return
+             * frees what the escaped closure still reads. Leaving them is
+             * the same trade the captured class below makes: the field
+             * leaks reachable through the cell rather than being freed
+             * under a live reader.
+             *
+             * A local marked `no_field_drops` holds a borrowed copy the
+             * deep copy could not rebuild (an index expression it cannot
+             * clone), so its fields alias the source's allocation and the
+             * source's own teardown is the one that releases them. */
+            if (!sd->is_class && !v->captured && !v->no_field_drops) {
                 Expr *slot = new_expr(p, E_VAR, v->decl_span);
                 slot->name = arena_strdup(p->arena, v->name);
                 slot->slot = v->offset;

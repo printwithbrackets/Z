@@ -481,8 +481,12 @@ static Stmt *parse_var_decl_kind(Parser *p, int prefix) {
         init = claim_string_value(init);
         /* The var-decl form of the struct copy above: `var copy = h;` for
          * a struct whose fields are released at scope exit must own its
-         * fields rather than memcpy the source's. */
+         * fields rather than memcpy the source's. When the copy could not
+         * rebuild the value (an index it cannot clone), the local is marked
+         * below so the destructor pass leaves the source's fields alone and
+         * the source releases them itself. */
         init = own_struct_copy(p, init->type, init);
+        int init_unproven = struct_value_unproven(init->type, init);
         if (t == NULL)
             /* A bare `null` carries no type, but `var p = null` is a pointer
              * declaration in every other language; default to int* so the
@@ -506,6 +510,11 @@ static Stmt *parse_var_decl_kind(Parser *p, int prefix) {
             Var *v = lookup_var_local(p, name);
             if (v != NULL)
                 v->is_lvar = 1;
+        }
+        if (slot >= 0 && init_unproven) {
+            Var *v = lookup_var_local(p, name);
+            if (v != NULL)
+                v->no_field_drops = 1;
         }
         expect_semi(p);
         Stmt *s = new_stmt(p, S_VAR, start);
