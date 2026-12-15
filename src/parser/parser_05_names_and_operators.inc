@@ -1073,8 +1073,20 @@ static Expr *parse_expr(Parser *p) {
             int transfers = rhs->kind == E_CALL && rhs->name != NULL &&
                             (strcmp(rhs->name, "str_buf_append") == 0 ||
                              strcmp(rhs->name, "z_str_buf_append") == 0);
-            if (is_kind(lhs->type, TK_STRING) && !transfers)
-                e->frees_old = 1;
+            /* A parameter's slot is a borrow: the caller owns the value, and
+             * the destructor pass skips parameters for the same reason. Freeing
+             * the old string when the parameter is reassigned destroys the
+             * caller's bytes while the caller still holds them, so the caller's
+             * next read is a heap-use-after-free and its scope exit frees them
+             * again. A local owns its slot and still releases the old value,
+             * and a field or element store still releases the old value because
+             * that storage owns it even when the base is a parameter. */
+            if (is_kind(lhs->type, TK_STRING) && !transfers) {
+                Var *dstv =
+                    lhs->kind == E_VAR && lhs->name != NULL ? lookup_var(p, lhs->name) : NULL;
+                if (dstv == NULL || !dstv->is_param)
+                    e->frees_old = 1;
+            }
         }
         if (compound) {
             /* A compound assignment runs the operator and stores back into the

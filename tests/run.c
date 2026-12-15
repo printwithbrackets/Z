@@ -477,6 +477,7 @@ int main(int argc, char **argv) {
         "optional_semi_user_type",
         "generic_field_dup",
         "param_array_len",
+        "param_string_reassign",
         "string_readonly",
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
@@ -1617,7 +1618,8 @@ int main(int argc, char **argv) {
                                   "struct_copy_prop",
                                   "struct_copy_ternary",
                                   "struct_copy_index_call",
-                                  "struct_reassign_owned"};
+                                  "struct_reassign_owned",
+                                  "param_string_reassign"};
     const char *lk_dir = "tests/leaks";
     if (asan_available(zq)) {
         char leak_out[256];
