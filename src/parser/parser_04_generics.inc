@@ -865,6 +865,21 @@ static Expr *parse_call(Parser *p, char *name, Span span, int via_surface) {
     return e;
 }
 
+/* True when `e` names a byte inside a string, which is a read-only place.
+ * A direct index into a string is one, and so is a dereference of a pointer
+ * marked str_byte_ptr: that is the pointer `for (auto& b : s)` binds and the
+ * one `&s[i]` now produces, so writes through either spelling are caught. */
+static int expr_is_string_byte_place(const Expr *e) {
+    if (e == NULL)
+        return 0;
+    if (e->kind == E_INDEX)
+        return e->lhs != NULL && (is_kind(e->lhs->type, TK_STRING) ||
+                                  (is_kind(e->lhs->type, TK_PTR) && e->lhs->type->str_byte_ptr));
+    if (e->kind == E_DEREF)
+        return e->lhs != NULL && is_kind(e->lhs->type, TK_PTR) && e->lhs->type->str_byte_ptr;
+    return 0;
+}
+
 /* Postfix suffixes: indexing, .length, postfix ++/--, and `?`. */
 static Expr *parse_postfix(Parser *p, Expr *e);
 static void expect_semi(Parser *p);
@@ -1383,6 +1398,14 @@ static Expr *parse_postfix(Parser *p, Expr *e) {
                 if (is_lvalue(e) && !is_unk(e->type)) {
                     diag_error(span, "operator %s requires 'int'", token_kind_name(op));
                 }
+                e = new_expr(p, E_INT, span);
+                e->type = type_int(p->ty);
+                e->ival = 0;
+                continue;
+            }
+            if (expr_is_string_byte_place(e)) {
+                diag_error_code(span, "immutable_string",
+                                "cannot write to a string element: strings are immutable");
                 e = new_expr(p, E_INT, span);
                 e->type = type_int(p->ty);
                 e->ival = 0;

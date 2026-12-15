@@ -442,6 +442,12 @@ static Stmt *parse_var_decl_kind(Parser *p, int prefix) {
         Type *t = declared;
         if (infer)
             t = init->type;
+        /* Keep the byte-pointer marker when a written `int* p = &s[i]` stores a
+         * pointer to a string element, so reads still load one byte and writes
+         * through `p` are rejected like the inferred form. */
+        if (!infer && is_kind(t, TK_PTR) && init->type != NULL && is_kind(init->type, TK_PTR) &&
+            init->type->str_byte_ptr)
+            t->str_byte_ptr = 1;
         if (!infer && is_kind(t, TK_IFACE))
             init = to_iface(p, init, t, start);
         /* A written-out type is a claim about what the variable holds, and an

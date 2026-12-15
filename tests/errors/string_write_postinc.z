@@ -1,0 +1,5 @@
+int main() {
+    var s = "hello" + int_to_string(1);
+    s[0]++;
+    return 0;
+}

@@ -586,6 +586,11 @@ static Expr *parse_unary(Parser *p) {
             e->type = NULL;
         } else {
             e->type = type_ptr(p->ty, operand->type);
+            /* A pointer to a string byte reads one byte through `*p`, the same
+             * way the range-for reference does. Marking it here also lets the
+             * assignment check reject writes through `p`. */
+            if (expr_is_string_byte_place(operand))
+                e->type->str_byte_ptr = 1;
         }
         return e;
     }
@@ -976,6 +981,16 @@ static Expr *parse_expr(Parser *p) {
         e->compound = compound;
         e->lhs = lhs;
         e->rhs = rhs;
+        /* A string is an immutable byte sequence, so a write to one of its
+         * elements is rejected here rather than lowered to a store. This covers
+         * `s[i] = ...`, compound assignments, and `*p = ...` where `p` came
+         * from `&s[i]` or `for (auto& b : s)`. */
+        if (expr_is_string_byte_place(lhs)) {
+            diag_error_code(span, "immutable_string",
+                            "cannot write to a string element: strings are immutable");
+            e->type = NULL;
+            return e;
+        }
         /* Assigning a variable gives it a value again, so a `move` or a
          * `str_buf_append` that emptied it no longer applies to it.
          *

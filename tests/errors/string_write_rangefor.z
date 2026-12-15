@@ -1,0 +1,7 @@
+int main() {
+    var s = "hello" + int_to_string(1);
+    for (auto& b : s) {
+        *b = 90;
+    }
+    return 0;
+}

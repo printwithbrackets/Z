@@ -316,7 +316,8 @@ static void gen_expr_body(CG *cg, Expr *e) {
         gen_addr(cg, e);
         if (is_aggregate(e->type)) {
             /* A struct value is represented by its address. */
-        } else if (is_kind(e->lhs->type, TK_STRING)) {
+        } else if (is_kind(e->lhs->type, TK_STRING) ||
+                   (is_kind(e->lhs->type, TK_PTR) && e->lhs->type->str_byte_ptr)) {
             /* A byte, zero-extended, so a value above 127 reads back as
              * 128..255 rather than as a negative int. The eight-byte load the
              * general path does would read three bytes past the string. */

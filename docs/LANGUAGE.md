@@ -462,7 +462,10 @@ Added: `->`, `:`, `~` (destructor name). Qualification reuses `.`
 the half-open byte range with either end optional and both clamped. Lengths are
 byte counts throughout: Z has no character type, so in UTF-8 one character is
 several bytes. This is stated once and applies everywhere, including in the
-bounds-check message.
+bounds-check message. A string is immutable, so writing to `s[i]`, to `*p` where
+`p` is `&s[i]`, or to `*b` from `for (auto& b : s)` is a compile error. Reading
+those places is allowed and loads one byte. Build a new string with
+`StringBuilder` or concatenation instead.
 
 ## Types
 

@@ -477,6 +477,7 @@ int main(int argc, char **argv) {
         "optional_semi_user_type",
         "generic_field_dup",
         "param_array_len",
+        "string_readonly",
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
         snprintf(path, sizeof path, "%s/%s.z", case_dir, cases[i]);
@@ -703,6 +704,10 @@ int main(int argc, char **argv) {
         "namespace_member",
         "import_as",
         "export_no_body_fn",
+        "string_write_index",
+        "string_write_pointer",
+        "string_write_rangefor",
+        "string_write_postinc",
     };
     for (size_t i = 0; i < sizeof(errs) / sizeof(*errs); i++) {
         snprintf(path, sizeof path, "%s/%s.z", err_dir, errs[i]);
