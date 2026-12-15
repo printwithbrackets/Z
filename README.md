@@ -34,18 +34,26 @@ A temporary string, meaning one that is computed and never stored into anything,
 is released when the statement that made it ends, so `Console.WriteLog(a + b)`
 inside a loop is bounded rather than one leak per iteration.
 
+A positional struct or union literal also copies a string field or payload it
+is given, including an `Ok(...)` or `Err(...)` payload, so the field owns its
+bytes and the temporary that supplied them can be released at the end of the
+statement without leaving the field pointing at freed memory. An expression
+lambda such as `() => expr` that returns a string copies it on the way out,
+the same way a statement `return` does, so the caller can release its result
+without freeing bytes a field or a captured local still points at.
+
 **Everything else still leaks, and that is stated rather than hidden.** A class
 object from `new C()`, a heap array from `new T[n]`, a closure cell, and anything
 reachable only through one of those, are all still live at exit. Leaks are the
 safe direction to be wrong in, which is why the frees are wired up per type
 rather than all at once.
 
-Leaks are also the only thing the suite is not clean of. The suite is 291 checks.
-Only the five cases in `tests/leaks/` are built with AddressSanitizer and run
+Leaks are also the only thing the suite is not clean of. The suite is 295 checks.
+Only the seven cases in `tests/leaks/` are built with AddressSanitizer and run
 with leak detection on, and they assert that no string allocation is still live
-at exit and that the sanitizer reported no error. The other 286 are not run
+at exit and that the sanitizer reported no error. The other 288 are not run
 under ASan at all, so "the suite is clean under ASan" is a statement about those
-five and not about the rest. And it is a statement about the suite rather than
+seven and not about the rest. And it is a statement about the suite rather than
 about the language:
 a program outside it can release a captured string's cell instead of its string,
 or hand an already-released field to a destructor. Both are known, and each is
@@ -56,12 +64,16 @@ accident.** A `~Type()` method runs when a value's scope ends, in reverse
 declaration order. It works on scope end, on `return` (unwinding every open
 scope, innermost first), on `?` (via `try_drops`), on `break` and `continue`
 (via `jump_floor`), per iteration in a loop body, and at the end of a void
-function. It does not tear down an owning field of a type with no destructor
-of its own — `build_drops` skips a value whose own type has no `~Type()` even
-when a field of it needs a drop — and a captured class handle is deliberately
-left unmarked `boxed`, so its destructor is never reached and the object leaks
-rather than double-freeing an aliased field (see the comment at
-`src/parser/parser_07_destructor_pass.inc` `build_drops`).
+function. A struct with no destructor of its own now tears down its owning
+fields at scope exit, field by field in reverse declaration order and
+recursing into a nested owning struct. Storing a borrowed owning struct in a
+new local deep-copies its string fields, so two locals never release one
+allocation. The class form still does not tear down: a class with owning
+fields and no destructor of its own still leaks those fields, and a captured
+class handle is deliberately left unmarked `boxed`, so its destructor is
+never reached and the object leaks rather than double-freeing an aliased
+field (see the comment at `src/parser/parser_07_destructor_pass.inc`
+`build_drops`, and `tests/cases/field_drop_gap.z`).
 
 **Returning a local that would be destroyed on the way out is now a compile
 error, not a footgun.** `R* f() { var mine = new R(5); return mine; }` is
@@ -723,22 +735,28 @@ question is, because picking the wrong answer is the expensive way to find out.
   reach. `--no-std` compiles without it. M13 turns this into real packages.
 
 - **M13 (planned): package and module distribution.** `import "path.z"` splices
-  a file's declarations into the importing one. That is fine for one directory
-  and does not survive contact with anything else: there is no namespace, so
-  two imported files cannot both define `helper`; nothing is private, so
-  everything a library declares is a name its users must not collide with; and
-  there is no version, no manifest, and no way to say where a dependency lives.
+  a file's declarations into the importing one, and a plain import nested in a
+  block joins the namespace around it. Namespaces exist now. `namespace math`
+  in `lib/math.z` is spelled `math.pi()` and `math.Matrix` at the use site, and
+  `import "f.z" as net` parses the file as if written inside `namespace net`,
+  so qualified names work across a file boundary (see
+  [docs/LANGUAGE.md](docs/LANGUAGE.md)). What is still missing is narrower than
+  it was. Nothing declared in a namespace is private, so there is no visibility
+  gating yet and every member is reachable as `N.name`. And there is no
+  version, no manifest, and no way to say where a dependency lives. Declarations
+  outside any namespace still sit in the one global namespace, so two imported
+  files that both define a global `helper` still collide.
 
   The order matters. Visibility first (`pub`, with everything unexported by
-  default) and real module scoping, because both are compiler work and both
-  change what existing programs mean. Then a manifest naming dependencies with
-  version constraints, a resolver, and a registry or a vendored path. The
-  standard library should end up as packages, written in Z, so it is tested by
-  the same machinery every other library is.
+  default), because it is compiler work and it changes what existing programs
+  mean. Namespace scoping no longer has to come first, since it exists. Then a
+  manifest naming dependencies with version constraints, a resolver, and a
+  registry or a vendored path. The standard library should end up as packages,
+  written in Z, so it is tested by the same machinery every other library is.
 
-  The trap is doing the registry before the scoping. A package manager over a
-  language whose imports all share one global namespace distributes name
-  collisions instead of fixing them.
+  The trap is doing the registry before the visibility work. A package manager
+  over a language with no visibility gating distributes name collisions
+  instead of fixing them.
 
 - **M14 (done): error message quality.** A diagnostic now carries the three
   things that were missing: what the reader was probably trying to write, where
@@ -1064,7 +1082,7 @@ strength reduction matters:
 Z beats `gcc -O0` by ~1.7x and is ~1.6x off `gcc -O2`. The loop is already fully
 register-resident and its hot loop body is 6 instructions; the residual gap is
 the strength-reduced modulo, which is a multiply-high-and-subtract rather than a
-divide, and the lack of an inliner.
+divide. Inlining is not part of the remaining gap, since it runs from `-O1` up.
 
 On `loopbench`, Z is at parity with gcc: both delete the loop entirely, Z in
 4 ms and gcc in 3 ms, neither of which executes the 20 million iterations. This loop is deliberately
@@ -1133,7 +1151,7 @@ started from; v2 slices 1–2 and part of slice 3 now sit on top of it.
 
 The two documents are kept side by side on purpose. v2 changes the language, not
 the backend, so the parts of v1 that carry over — the optimizer, the ABI, the
-diagnostics system, the 136 golden tests — are still the spec for the parts that
+diagnostics system, the 295 checks in the suite — are still the spec for the parts that
 do not change, and the diff between them is the reviewable part of the rewrite.
 
 ## License
