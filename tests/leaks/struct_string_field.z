@@ -1,0 +1,46 @@
+// A positional struct literal owns the bytes of a string field.
+//
+// A temporary argument ("owned" + int_to_string(42)) used to be stored into
+// the field as it stood and then released at the end of the statement that
+// made it, so the next read of the field was a heap-use-after-free. A borrowed
+// argument was just as wrong in the other direction: the field aliased the
+// caller's allocation, so the destructor releasing the field freed a string
+// the caller still owned. Both shapes store a copy the field owns now, the
+// same way a plain assignment, a var decl and a return already did.
+//
+// The destructor resets the field so the owned bytes are released at scope
+// end, which is what makes this case leak-clean rather than a leak: a struct
+// with no destructor of its own does not have its fields torn down yet (see
+// tests/cases/field_drop_gap.z), so without it the copy would still be live
+// at exit.
+//
+// The heap array at the top of main is there for the harness rather than the
+// program: a heap array has no free yet, so its block is still live at exit
+// and LeakSanitizer has a report to make, which is what the leak gate in
+// tests/run.c checks for before it looks for a leaked string block.
+struct Holder {
+    string s;
+    ~Holder() { s = ""; }
+}
+
+int main() {
+    var scratch = new int[2];
+    scratch[0] = 1;
+    Console.WriteLog(scratch.length);
+    {
+        var h = new Holder("owned" + int_to_string(42));
+        Console.WriteLog(h.s);
+    }
+    {
+        var base = "borrowed" + int_to_string(7);
+        var h = new Holder(base);
+        Console.WriteLog(h.s);
+        Console.WriteLog(base);
+    }
+    {
+        var h = new Holder("literal");
+        Console.WriteLog(h.s);
+    }
+    Console.WriteLog("done");
+    return 0;
+}

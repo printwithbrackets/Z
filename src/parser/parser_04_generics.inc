@@ -1,5 +1,13 @@
 /* ---- generic helpers ---- */
 
+/* Defined in parser_05, where every other string store lives: a borrowed
+ * string being stored into a string field of a struct or union literal below
+ * is copied, and a fresh one is claimed, exactly as a plain assignment, a var
+ * decl and a return already do. Forward-declared here because this section is
+ * included first. */
+static Expr *own_string_copy(Parser *p, Expr *e);
+static Expr *claim_string_value(Expr *e);
+
 /* Saves the active type-parameter bindings, so an instantiation that runs inside
  * another one -- `Vec<Vec<int>>` builds the inner `Vec<int>` while the outer
  * `Vec` is still being instantiated -- puts the outer ones back afterwards.
@@ -661,6 +669,12 @@ static Expr *parse_call(Parser *p, char *name, Span span, int via_surface) {
         if (!is_unk(args[0]->type) && !type_equals(args[0]->type, slot))
             diag_error(args[0]->span, "argument 1 of '%s' expects '%s' but got '%s'", name,
                        type_name(p->ty, slot), type_name(p->ty, args[0]->type));
+        /* A string payload owns its bytes, so it gets the same copy-and-claim
+         * pair as a variant field does in parse_variant_call. */
+        if (is_kind(slot, TK_STRING)) {
+            args[0] = own_string_copy(p, args[0]);
+            args[0] = claim_string_value(args[0]);
+        }
         Expr *u = new_expr(p, E_UNIONLIT, span);
         u->variant = &want->udef->variants[is_ok ? 0 : 1];
         u->args = args;
@@ -1546,6 +1560,16 @@ static Expr *parse_new_args(Parser *p, Span start, Type *st, const char *written
                 continue;
             if (fi < n)
                 args[fi] = coerce_value(p, f->type, args[fi], args[fi]->span);
+            /* A string field owns its bytes, so the argument has to own them
+             * too. Without this a temporary built for the argument is released
+             * at the end of the statement and the field reads freed memory from
+             * then on, and a borrowed argument leaves the field aliasing a
+             * string the caller still owns. The same copy-and-claim pair a
+             * plain assignment makes. */
+            if (fi < n && is_kind(f->type, TK_STRING)) {
+                args[fi] = own_string_copy(p, args[fi]);
+                args[fi] = claim_string_value(args[fi]);
+            }
             if (fi < n && !is_unk(args[fi]->type) && !type_equals(args[fi]->type, f->type)) {
                 diag_error(args[fi]->span, "field '%s' expects '%s' but got '%s'", f->name,
                            type_name(p->ty, f->type), type_name(p->ty, args[fi]->type));
@@ -1846,6 +1870,12 @@ static Expr *parse_variant_call(Parser *p, VariantDef *vd, UnionDef *owner, cons
     } else {
         for (int i = 0; i < n; i++) {
             args[i] = coerce_value(p, vd->fields[i].type, args[i], args[i]->span);
+            /* The payload owns its bytes for the same reason a struct field
+             * does, so a string payload gets the same copy-and-claim pair. */
+            if (is_kind(vd->fields[i].type, TK_STRING)) {
+                args[i] = own_string_copy(p, args[i]);
+                args[i] = claim_string_value(args[i]);
+            }
             if (!is_unk(args[i]->type) && !type_equals(args[i]->type, vd->fields[i].type)) {
                 diag_error(args[i]->span, "field '%s' expects '%s' but got '%s'",
                            vd->fields[i].name, type_name(p->ty, vd->fields[i].type),

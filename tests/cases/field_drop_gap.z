@@ -18,11 +18,13 @@
 // The constructor copies the argument into the field (`z_str_dup` in `Boxed`),
 // so the temporary is safe to release at the end of the statement and this is
 // a leak rather than a use-after-free. The struct form -- `new Holder("a"+"b")`
-// with `struct Holder { string name; }` -- does NOT copy: the field aliases
-// the temporary, the temporary is released, and the next read is a
-// heap-use-after-free. That shape is deliberately not in this file: a golden
-// must exit 0, and that program dies under AddressSanitizer. Recursive field
-// drops stay out until field ownership can be decided; see capture_drop_box.z.
+// with `struct Holder { string name; }` -- copies too now, so it is a leak of
+// the same kind rather than the heap-use-after-free it used to be: the field
+// owns its bytes, but with no destructor of its own nothing releases them, so
+// the copy is still live at exit. That shape is covered by
+// tests/leaks/struct_string_field.z, which gives the struct a destructor that
+// resets the field. Recursive field drops stay out until field ownership can
+// be decided; see capture_drop_box.z.
 class Boxed {
     string label;
     Boxed(string s) { label = s; }
