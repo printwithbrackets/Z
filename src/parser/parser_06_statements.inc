@@ -479,6 +479,10 @@ static Stmt *parse_var_decl_kind(Parser *p, int prefix) {
         }
         init = own_string_copy(p, init);
         init = claim_string_value(init);
+        /* The var-decl form of the struct copy above: `var copy = h;` for
+         * a struct whose fields are released at scope exit must own its
+         * fields rather than memcpy the source's. */
+        init = own_struct_copy(p, init->type, init);
         if (t == NULL)
             /* A bare `null` carries no type, but `var p = null` is a pointer
              * declaration in every other language; default to int* so the

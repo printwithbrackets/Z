@@ -728,6 +728,157 @@ static Expr *claim_string_value(Expr *e) {
     return e;
 }
 
+/* A struct with no destructor of its own but with owning fields.
+ *
+ * The destructor pass tears such a value down field by field (see
+ * parser_07), which is only sound when every copy of the struct owns its
+ * fields outright: a plain struct copy is a memcpy, so two locals would
+ * name one string allocation and both scopes releasing it is a double
+ * free. Storing a borrowed string into a string slot dup's the bytes for
+ * exactly that reason; storing a borrowed struct has to rebuild it field
+ * by field, dup'ing the string fields and recursing into nested owning
+ * structs, which is what the helpers below do. A struct with a destructor
+ * of its own is left alone here, because its destructor already decides
+ * what its fields mean and changing how it is copied is a different job. */
+static int struct_needs_field_drops(Type *t) {
+    if (!is_kind(t, TK_STRUCT) || t->sdef == NULL || t->sdef->is_class)
+        return 0;
+    if (struct_find_dtor(t->sdef) != NULL)
+        return 0;
+    return type_needs_drop(t);
+}
+
+/* Whether a struct type can be rebuilt field by field for the copy above.
+ *
+ * Bail-outs keep this a rewrite of shapes the literal already expresses:
+ * an incomplete type has no final field list yet, a property's backing
+ * field is not a positional constructor argument so a literal would zero
+ * it, and a type parameter is not settled until monomorphization has
+ * substituted it. A by-value recursive struct cannot exist, so the walk
+ * terminates on its own. */
+static int struct_copy_tree_ok(Type *t) {
+    if (!is_kind(t, TK_STRUCT) || t->sdef == NULL || !t->sdef->complete || t->sdef->nprops > 0)
+        return 0;
+    for (int i = 0; i < t->sdef->nfields; i++) {
+        Type *ft = t->sdef->fields[i].type;
+        if (ft == NULL || is_kind(ft, TK_TYPEPARAM))
+            return 0;
+        if (is_kind(ft, TK_STRUCT) && ft->sdef != NULL && !ft->sdef->is_class &&
+            !struct_copy_tree_ok(ft))
+            return 0;
+        if (is_kind(ft, TK_ARRAY) && is_kind(ft->base, TK_TYPEPARAM))
+            return 0;
+        if (is_kind(ft, TK_PTR) && is_kind(ft->base, TK_TYPEPARAM))
+            return 0;
+    }
+    return 1;
+}
+
+/* A fresh copy of a place expression (a var, a field chain, an index into
+ * one), or NULL for any other shape. The copy's leaves are read once per
+ * field by the rebuild below, so the original node cannot be shared
+ * between them, and a shape with a side effect in it (a post-increment
+ * index) must not be evaluated more than once at all. */
+static Expr *clone_place(Parser *p, Expr *e) {
+    if (e == NULL)
+        return NULL;
+    Expr *n = new_expr(p, e->kind, e->span);
+    *n = *e;
+    n->span = e->span;
+    switch (e->kind) {
+    case E_VAR:
+        n->name = e->name != NULL ? arena_strdup(p->arena, e->name) : NULL;
+        return n;
+    case E_FIELD:
+        n->lhs = clone_place(p, e->lhs);
+        if (n->lhs == NULL)
+            return NULL;
+        n->name = e->name != NULL ? arena_strdup(p->arena, e->name) : NULL;
+        return n;
+    case E_INDEX:
+        n->lhs = clone_place(p, e->lhs);
+        if (n->lhs == NULL)
+            return NULL;
+        n->rhs = clone_place(p, e->rhs);
+        if (n->rhs == NULL && e->rhs != NULL)
+            return NULL;
+        return n;
+    case E_INT:
+        return n;
+    case E_BINARY:
+        n->lhs = clone_place(p, e->lhs);
+        n->rhs = clone_place(p, e->rhs);
+        if ((e->lhs != NULL && n->lhs == NULL) || (e->rhs != NULL && n->rhs == NULL))
+            return NULL;
+        return n;
+    case E_DEREF:
+        n->lhs = clone_place(p, e->lhs);
+        if (n->lhs == NULL)
+            return NULL;
+        return n;
+    default:
+        return NULL;
+    }
+}
+
+/* `src` rebuilt as a struct literal whose string fields are copies, so
+ * the result owns its fields outright. `src` is a place expression the
+ * caller has already decided is borrowed; every field read below clones
+ * it, because the same source is read once per field. */
+static Expr *deep_struct_copy(Parser *p, Expr *src) {
+    Type *t = src->type;
+    StructDef *sd = t->sdef;
+    int nreal = 0;
+    for (int i = 0; i < sd->nfields; i++)
+        if (!sd->fields[i].is_prop)
+            nreal++;
+    Expr **args = arena_alloc_array(p->arena, (size_t)(nreal > 0 ? nreal : 1), sizeof(Expr *));
+    int fi = 0;
+    for (int i = 0; i < sd->nfields; i++) {
+        Field *f = &sd->fields[i];
+        if (f->is_prop)
+            continue;
+        Expr *ref = clone_place(p, src);
+        if (ref == NULL)
+            return src;
+        Expr *fe = new_expr(p, E_FIELD, src->span);
+        fe->lhs = ref;
+        fe->name = arena_strdup(p->arena, f->name);
+        fe->field_off = f->offset;
+        fe->type = f->type;
+        if (is_kind(f->type, TK_STRING)) {
+            args[fi++] = claim_string_value(own_string_copy(p, fe));
+        } else if (is_kind(f->type, TK_STRUCT) && f->type->sdef != NULL &&
+                   !f->type->sdef->is_class && type_needs_drop(f->type)) {
+            args[fi++] = deep_struct_copy(p, fe);
+        } else {
+            args[fi++] = fe;
+        }
+    }
+    Expr *lit = new_expr(p, E_STRUCTLIT, src->span);
+    lit->name = arena_strdup(p->arena, sd->name);
+    lit->args = args;
+    lit->nargs = fi;
+    lit->type = t;
+    return lit;
+}
+
+/* The value to store into a struct slot of a type in
+ * `struct_needs_field_drops`: a rebuilt copy when `e` is a borrowed struct
+ * value, and `e` itself otherwise (a literal or a call already produces a
+ * value nothing else names). */
+static Expr *own_struct_copy(Parser *p, Type *dst, Expr *e) {
+    if (e == NULL || dst == NULL || !struct_needs_field_drops(dst))
+        return e;
+    if (!type_equals(dst, e->type) || !struct_copy_tree_ok(dst))
+        return e;
+    if (e->kind != E_VAR && e->kind != E_FIELD && e->kind != E_INDEX && e->kind != E_DEREF)
+        return e;
+    if (clone_place(p, e) == NULL)
+        return e;
+    return deep_struct_copy(p, e);
+}
+
 static Expr *parse_expr(Parser *p) {
     Expr *lhs = parse_binary(p, 1);
     TokenKind k = cur(p)->kind;
@@ -795,6 +946,11 @@ static Expr *parse_expr(Parser *p) {
         if (!compound) {
             e->rhs = own_string_copy(p, rhs);
             e->rhs = claim_string_value(e->rhs);
+            /* A struct with owning fields has no destructor to release
+             * them, so the destructor pass releases them field by field
+             * at scope exit -- which needs this store to own them, the
+             * way a string store dup's borrowed bytes above. */
+            e->rhs = own_struct_copy(p, lhs->type, e->rhs);
             /* Releasing the destination's old value is only right when the new
              * value is a different allocation. `str_buf_append` is the one
              * builtin that hands back its first argument unchanged whenever the

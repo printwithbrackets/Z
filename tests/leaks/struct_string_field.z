@@ -9,10 +9,11 @@
 // same way a plain assignment, a var decl and a return already did.
 //
 // The destructor resets the field so the owned bytes are released at scope
-// end, which is what makes this case leak-clean rather than a leak: a struct
-// with no destructor of its own does not have its fields torn down yet (see
-// tests/cases/field_drop_gap.z), so without it the copy would still be live
-// at exit.
+// end, which is what makes this case leak-clean rather than a leak. A struct
+// with no destructor of its own gets the same release field by field now
+// (see tests/leaks/struct_field_drop_no_dtor.z); this case keeps the
+// destructor form, where the destructor itself decides what its fields
+// mean.
 //
 // The heap array at the top of main is there for the harness rather than the
 // program: a heap array has no free yet, so its block is still live at exit

@@ -7,6 +7,7 @@
  * included first. */
 static Expr *own_string_copy(Parser *p, Expr *e);
 static Expr *claim_string_value(Expr *e);
+static Expr *own_struct_copy(Parser *p, Type *dst, Expr *e);
 
 /* Saves the active type-parameter bindings, so an instantiation that runs inside
  * another one -- `Vec<Vec<int>>` builds the inner `Vec<int>` while the outer
@@ -1570,6 +1571,13 @@ static Expr *parse_new_args(Parser *p, Span start, Type *st, const char *written
                 args[fi] = own_string_copy(p, args[fi]);
                 args[fi] = claim_string_value(args[fi]);
             }
+            /* A nested struct field with owning fields of its own is the
+             * same problem one level down: the literal memcpy's the
+             * argument, so a borrowed argument hands the field bytes the
+             * caller still owns, and both scopes releasing them is a
+             * double free. Rebuild it the same way. */
+            if (fi < n)
+                args[fi] = own_struct_copy(p, f->type, args[fi]);
             if (fi < n && !is_unk(args[fi]->type) && !type_equals(args[fi]->type, f->type)) {
                 diag_error(args[fi]->span, "field '%s' expects '%s' but got '%s'", f->name,
                            type_name(p->ty, f->type), type_name(p->ty, args[fi]->type));
