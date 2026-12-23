@@ -941,6 +941,40 @@ static Expr *own_struct_copy(Parser *p, Type *dst, Expr *e) {
     return deep_struct_copy(p, e);
 }
 
+/* Structural equality for the place expressions that can be the left side of
+ * an assignment and the first argument of `str_buf_append`. Only the shapes
+ * built from variables, fields, indexes, dereferences and literal indexes are
+ * recognised; anything else answers "not the same place", which copies safely
+ * rather than assuming an alias it cannot prove. Pointer identity is checked
+ * first because an implicit `this` field reference and its argument share the
+ * receiver node. */
+static int same_place(const Expr *a, const Expr *b) {
+    if (a == b)
+        return a != NULL;
+    if (a == NULL || b == NULL || a->kind != b->kind)
+        return 0;
+    switch (a->kind) {
+    case E_VAR:
+        return a->name != NULL && b->name != NULL && strcmp(a->name, b->name) == 0 &&
+               a->slot == b->slot && a->gidx == b->gidx;
+    case E_FIELD:
+        return a->name != NULL && b->name != NULL && strcmp(a->name, b->name) == 0 &&
+               same_place(a->lhs, b->lhs);
+    case E_INDEX:
+        return same_place(a->lhs, b->lhs) && same_place(a->rhs, b->rhs);
+    case E_DEREF:
+        return same_place(a->lhs, b->lhs);
+    case E_INT:
+        return a->ival == b->ival;
+    case E_BOOL:
+        return a->ival == b->ival;
+    case E_STRING:
+        return a->str_id == b->str_id;
+    default:
+        return 0;
+    }
+}
+
 static Expr *parse_expr(Parser *p) {
     Expr *lhs = parse_binary(p, 1);
     TokenKind k = cur(p)->kind;
@@ -969,6 +1003,22 @@ static Expr *parse_expr(Parser *p) {
         }
         Expr *rhs = parse_expr(p);
         leave_depth(p);
+        /* `place = str_buf_append(place, s)` for a field, index or dereference:
+         * the call resolution copied `place` into an owned buffer, but the
+         * assignment overwrites that same place with the result, so consuming
+         * the old value is safe and avoids copying the whole buffer on every
+         * append. Only the exact same place unwraps; any other destination the
+         * copy stays, keeping the source the caller still reads intact. A
+         * parameter is never eligible because the caller owns its bytes. */
+        if (!compound && rhs != NULL && rhs->kind == E_CALL && rhs->buf_append_place_copy &&
+            rhs->args != NULL && rhs->nargs == 2 && rhs->args[0] != NULL &&
+            rhs->args[0]->kind == E_CALL && rhs->args[0]->name != NULL &&
+            strcmp(rhs->args[0]->name, "z_str_dup") == 0 && rhs->args[0]->nargs == 1 &&
+            rhs->args[0]->args != NULL && rhs->args[0]->args[0] != NULL &&
+            same_place(lhs, rhs->args[0]->args[0])) {
+            rhs->args[0] = rhs->args[0]->args[0];
+            rhs->buf_append_place_copy = 0;
+        }
         if (!is_lvalue(lhs)) {
             if (!is_unk(lhs->type)) {
                 diag_error(span, "left side of assignment must be a variable");

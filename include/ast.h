@@ -135,6 +135,12 @@ struct Expr {
      * same value and it has exactly one owner: the slot, or the caller. */
     int str_result_owned;
     int is_extern; /* E_CALL to an `extern` function: symbol used verbatim */
+    /* E_CALL to str_buf_append whose first argument was a borrowed field,
+     * index or dereference and was wrapped in a str_dup so the runtime cannot
+     * free a value the caller still owns. An assignment that stores the result
+     * straight back into the same place can drop the copy and consume the
+     * place in place, which is what keeps StringBuilder.append amortized. */
+    int buf_append_place_copy;
     /* E_BINARY/E_UNARY: nonzero once loop-invariant code motion has hoisted
      * this expression, holding the frame slot its value was computed into.
      * Zero means "not hoisted", which is safe because slot numbers start at 8. */

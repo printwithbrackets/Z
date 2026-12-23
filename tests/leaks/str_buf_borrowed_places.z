@@ -1,0 +1,61 @@
+// ASan gate for borrowed places passed to `str_buf_append`.
+//
+// The runtime may free or reallocate the buffer it is handed, so a field, an
+// array element, a dereference or a parameter must not be consumed directly.
+// They are copied into an owned buffer now; before the fix the runtime freed
+// the caller's bytes and the next read was a heap-use-after-free.
+//
+// The heap array allocated in leakScratch is there for the harness rather than
+// the program: a heap array has no free yet, so its block is still live at exit
+// and LeakSanitizer has a report to make, while the string block inside the
+// string array is released explicitly at the end because arrays have no
+// element teardown yet.
+struct H {
+    string s;
+}
+
+int leakScratch() {
+    var t = new int[2];
+    return t.length;
+}
+
+void appendFromParam(string s) {
+    var c = str_buf_append(s, "longstringlongstring");
+    Console.WriteLog(s);
+    Console.WriteLog(c);
+}
+
+int main() {
+    Console.WriteLog(leakScratch());
+
+    var h = new H("abc" + int_to_string(1));
+    var cf = str_buf_append(h.s, "longstringlongstring");
+    Console.WriteLog(h.s);
+    Console.WriteLog(cf);
+
+    var arr = new string[1];
+    arr[0] = "abc" + int_to_string(1);
+    var ci = str_buf_append(arr[0], "longstringlongstring");
+    Console.WriteLog(arr[0]);
+    Console.WriteLog(ci);
+
+    var s = "abc" + int_to_string(1);
+    var p = &s;
+    var cd = str_buf_append(*p, "longstringlongstring");
+    Console.WriteLog(*p);
+    Console.WriteLog(cd);
+
+    appendFromParam("abc" + int_to_string(1));
+
+    h.s = str_buf_append(h.s, "!");
+    Console.WriteLog(h.s);
+
+    arr[0] = str_buf_append(arr[0], "!");
+    Console.WriteLog(arr[0]);
+    arr[0] = "";
+
+    *p = str_buf_append(*p, "!");
+    Console.WriteLog(s);
+
+    return 0;
+}

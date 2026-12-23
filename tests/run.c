@@ -451,6 +451,7 @@ int main(int argc, char **argv) {
         "inline_early_return",
         "licm_cond_arms",
         "str_buf_ownership",
+        "str_buf_borrowed_places",
         "capture_read_fastpaths",
         "capture_param_spill",
         "capture_drop_box",
@@ -1619,7 +1620,8 @@ int main(int argc, char **argv) {
                                   "struct_copy_ternary",
                                   "struct_copy_index_call",
                                   "struct_reassign_owned",
-                                  "param_string_reassign"};
+                                  "param_string_reassign",
+                                  "str_buf_borrowed_places"};
     const char *lk_dir = "tests/leaks";
     if (asan_available(zq)) {
         char leak_out[256];

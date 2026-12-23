@@ -719,26 +719,41 @@ static Expr *parse_call(Parser *p, char *name, Span span, int via_surface) {
             /* `str_buf_append` consumes its first argument.
              *
              * The call takes the buffer and hands back either the same buffer or a
-             * new one, and only the runtime knows which. Marking the argument as
-             * moved is what makes one rule work for both: the scope teardown skips
-             * a moved variable, and reading one afterwards is a diagnostic rather
-             * than a use of bytes the call has already released.
+             * new one, and only the runtime knows which. Marking an owned bare
+             * local as moved is what makes one rule work for both: the scope
+             * teardown skips a moved variable, and reading one afterwards is a
+             * diagnostic rather than a use of bytes the call has already released.
              *
-             * Only a bare variable is marked. A field is not: `StringBuilder.append`
-             * passes `buf`, and the assignment that receives the result overwrites
-             * the field in the same statement, so there is nothing to skip and
-             * nothing later that could read the released buffer. Marking it would
-             * make the second append an error.
-             *
-             * The assignment path clears the flag again, so `buf = str_buf_append(
-             * buf, s)` can be repeated -- which is how the builder is written, and
-             * how `temporaries.z` exercises it. */
-            if ((strcmp(name, "str_buf_append") == 0 || strcmp(name, sym) == 0) && n == 2 &&
-                args[0]->kind == E_VAR && args[0]->name != NULL) {
-                Var *taken = lookup_var(p, args[0]->name);
-                if (taken != NULL) {
-                    taken->is_moved = 1;
-                    taken->move_span = args[0]->span;
+             * A parameter or global is a borrow, and a field, index or dereference
+             * names bytes something else still owns. The runtime may free/realloc
+             * what it is handed, so those cannot be consumed in place: they are
+             * copied into an owned buffer first, and the copy is claimed so the
+             * temporary machinery does not release it after the call consumed it.
+             * The one exception is `place = str_buf_append(place, s)` for a field,
+             * index or dereference, where the assignment overwrites the same place
+             * with the result; the assignment parser drops the copy for that
+             * exact shape so `StringBuilder.append` stays amortized. */
+            if ((strcmp(name, "str_buf_append") == 0 || strcmp(name, sym) == 0) && n == 2) {
+                Expr *place = args[0];
+                if (place->kind == E_VAR && place->name != NULL) {
+                    Var *taken = lookup_var(p, place->name);
+                    if (taken != NULL && !taken->is_param && !taken->is_global) {
+                        taken->is_moved = 1;
+                        taken->move_span = place->span;
+                    } else if (taken != NULL) {
+                        args[0] = claim_string_value(own_string_copy(p, place));
+                        e->args[0] = args[0];
+                    }
+                } else if (place->kind == E_FIELD || place->kind == E_INDEX ||
+                           place->kind == E_DEREF) {
+                    if (expr_is_borrowed_string(place)) {
+                        args[0] = claim_string_value(own_string_copy(p, place));
+                        e->args[0] = args[0];
+                        e->buf_append_place_copy = 1;
+                    }
+                } else if (expr_is_borrowed_string(place)) {
+                    args[0] = claim_string_value(own_string_copy(p, place));
+                    e->args[0] = args[0];
                 }
             }
             if (strcmp(name, "hold") == 0 && n == 1 && !is_unk(args[0]->type) &&
