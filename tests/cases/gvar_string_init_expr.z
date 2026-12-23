@@ -1,0 +1,7 @@
+// A computed global string initializer: release the temporaries made while
+// building it, keep the stored bytes alive, and read back the right value.
+gstring g = "hello-world-" + int_to_string(123456789);
+int main() {
+    Console.WriteLog(g);
+    return 0;
+}

@@ -1,0 +1,12 @@
+// A computed global string initializer has to release the string temporaries
+// it creates while building the value, without freeing the bytes the global
+// itself now owns. The scratch array is the test harness's deliberately-live
+// block so LeakSanitizer still prints a report when the string path is clean.
+gstring g = "hello-world-" + int_to_string(123456789);
+int main() {
+    var scratch = new int[2];
+    scratch[0] = 1;
+    Console.WriteLog(scratch.length);
+    Console.WriteLog(g);
+    return 0;
+}

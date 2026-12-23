@@ -468,6 +468,7 @@ int main(int argc, char **argv) {
         "dtor_qmark",
         "dtor_fields",
         "gvar_string_init",
+        "gvar_string_init_expr",
         "map_tombstone_stress",
         "overflow_isqrt",
         "temp_fuzz",
@@ -1625,7 +1626,8 @@ int main(int argc, char **argv) {
                                   "str_buf_borrowed_places",
                                   "str_buf_append_other_target",
                                   "struct_dtor_field_drop",
-                                  "class_dtor_field_drop"};
+                                  "class_dtor_field_drop",
+                                  "gvar_string_init_expr"};
     const char *lk_dir = "tests/leaks";
     if (asan_available(zq)) {
         char leak_out[256];
