@@ -57,9 +57,7 @@ static int place_drop_count(Type *t) {
     if (is_kind(t, TK_STRING))
         return 1;
     if (is_kind(t, TK_STRUCT) && t->sdef != NULL && !t->sdef->is_class) {
-        if (struct_find_dtor(t->sdef) != NULL)
-            return 1;
-        int n = 0;
+        int n = struct_find_dtor(t->sdef) != NULL ? 1 : 0;
         for (int i = 0; i < t->sdef->nfields; i++)
             n += place_drop_count(t->sdef->fields[i].type);
         return n;
@@ -76,9 +74,15 @@ static int var_drop_count(Type *t) {
     if (is_kind(st, TK_PTR) && is_kind(st->base, TK_STRUCT))
         st = st->base;
     if (is_kind(st, TK_STRUCT) && st->sdef != NULL) {
-        if (!st->sdef->is_class && struct_find_dtor(st->sdef) == NULL)
-            return place_drop_count(st);
-        return 1;
+        if (st->sdef->is_class) {
+            if (struct_find_dtor(st->sdef) == NULL)
+                return 1;
+            int n = 1;
+            for (int i = 0; i < st->sdef->nfields; i++)
+                n += place_drop_count(st->sdef->fields[i].type);
+            return n;
+        }
+        return place_drop_count(st);
     }
     return 0;
 }
@@ -116,16 +120,38 @@ static Expr *place_again(Parser *p, Expr *e) {
     return n;
 }
 
+static void emit_place_drops(Parser *p, Stmt ***items, int *k, int *cap, Expr *place, Span span);
+
+/* The owning fields of one struct value, appended in reverse declaration order
+ * and recursing into nested owning structs. `base` is an expression naming the
+ * struct's location: a frame slot of struct type, or a class handle whose
+ * pointer names the heap object. */
+static void emit_field_drops(Parser *p, Stmt ***items, int *k, int *cap, Expr *base, StructDef *sd,
+                             Span span) {
+    for (int i = sd->nfields - 1; i >= 0; i--) {
+        Field *f = &sd->fields[i];
+        if (!type_needs_drop(f->type))
+            continue;
+        Expr *fe = new_expr(p, E_FIELD, span);
+        fe->lhs = place_again(p, base);
+        fe->name = arena_strdup(p->arena, f->name);
+        fe->field_off = f->offset;
+        fe->type = f->type;
+        emit_place_drops(p, items, k, cap, fe, span);
+    }
+}
+
 /* The drops for one place of an owning type, appended in reverse field
  * order and recursing into nested structs.
  *
  * A string field is released with the same runtime call a string local
  * gets. A nested struct with a destructor of its own gets that one call,
- * with the field's address as the receiver, and a nested struct without
- * one recurses. Anything else -- a class handle, a heap array, an int --
- * gets nothing here: a class handle is shared rather than owned by the
- * field (see `place_drop_count`), and a heap array has no free yet, so
- * releasing even its elements would need the deferred array work. */
+ * with the field's address as the receiver, followed by its own owning
+ * fields, and a nested struct without one recurses. Anything else -- a class
+ * handle, a heap array, an int -- gets nothing here: a class handle is shared
+ * rather than owned by the field (see `place_drop_count`), and a heap array
+ * has no free yet, so releasing even its elements would need the deferred
+ * array work. */
 static void emit_place_drops(Parser *p, Stmt ***items, int *k, int *cap, Expr *place, Span span) {
     Type *t = place->type;
     if (is_kind(t, TK_STRING)) {
@@ -162,19 +188,8 @@ static void emit_place_drops(Parser *p, Stmt ***items, int *k, int *cap, Expr *p
         Stmt *s = new_stmt(p, S_EXPR, span);
         s->expr = call;
         drop_list_append(p, items, k, cap, s);
-        return;
     }
-    for (int i = sd->nfields - 1; i >= 0; i--) {
-        Field *f = &sd->fields[i];
-        if (!type_needs_drop(f->type))
-            continue;
-        Expr *fe = new_expr(p, E_FIELD, span);
-        fe->lhs = place_again(p, place);
-        fe->name = arena_strdup(p->arena, f->name);
-        fe->field_off = f->offset;
-        fe->type = f->type;
-        emit_place_drops(p, items, k, cap, fe, span);
-    }
+    emit_field_drops(p, items, k, cap, place, sd, span);
 }
 
 static Stmt *build_drops(Parser *p, Scope *sc, Span span, const Span *limit) {
@@ -346,6 +361,19 @@ static Stmt *build_drops(Parser *p, Scope *sc, Span span, const Span *limit) {
         Stmt *s = new_stmt(p, S_EXPR, v->decl_span);
         s->expr = call;
         drop_list_append(p, &items, &k, &cap, s);
+        /* The user destructor runs first and then the owning fields are
+         * destroyed, which is the order docs/LANGUAGE.md specifies: the
+         * destructor is allowed to use a field before it is released. A
+         * captured value's field bytes can still be read through an escaped
+         * closure, so it keeps the same exception the no-destructor struct
+         * path makes above. */
+        if (!v->captured && !v->no_field_drops) {
+            Expr *fbase = new_expr(p, E_VAR, v->decl_span);
+            fbase->name = arena_strdup(p->arena, v->name);
+            fbase->slot = v->offset;
+            fbase->type = sd->is_class ? type_ptr(p->ty, st) : st;
+            emit_field_drops(p, &items, &k, &cap, fbase, sd, v->decl_span);
+        }
     }
     if (k == 0)
         return NULL;

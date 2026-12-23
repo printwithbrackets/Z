@@ -108,8 +108,10 @@ guaranteed](#memory-safety-what-is-and-is-not-guaranteed).
 **[partial]** The destructor syntax, reverse-declaration-order teardown, and the
 scope-end, `return`, `break`, `continue` and `?` paths work today. A struct
 with no destructor of its own now tears down its owning fields at scope exit.
-A class with no destructor of its own still does not, and its owning fields
-leak. Panic is not a path the language has yet. The `return` path
+A type with a user-written `~Type()` runs that destructor first and then tears
+down its owning fields, for both a `struct` and a `class`. A class with no
+destructor of its own still does not, and its owning fields leak. Panic is not
+a path the language has yet. The `return` path
 is enforced rather than merely correct: returning a local that would be destroyed
 on the way out is a diagnostic, so the one case this section has to worry about
 cannot be written. `move` exists and is checked for the types that can be
@@ -1496,7 +1498,7 @@ slice 3. Specifically, all of the following is real and tested today, and stays:
 - modules via `import`, `extern`/`export` C interop
 - the full optimizer ladder, DWARF, the diagnostics system with did-you-mean and
   three output formats
-- 300 checks in all, with `make test-all` green across four `-O` levels
+- 312 checks in all, with `make test-all` green across four `-O` levels
 
 **Destructors, partially.** `~Type()` is parsed, registered, and expanded into
 calls at the end of a scope. What works, and is tested:
@@ -1510,7 +1512,9 @@ calls at the end of a scope. What works, and is tested:
 - nothing at all for a type with no destructor and no owning field, and an owning
   local does not draw an unused-local warning, because the destructor call is a
   real use of it
-- a struct with no destructor of its own tears down its owning fields at scope
+- a type with a user-written destructor runs that destructor first and then
+  tears down its owning fields, for both a struct and a class, and a struct
+  with no destructor of its own tears down its owning fields at scope
   exit, field by field in reverse declaration order and recursing into a nested
   owning struct, and storing a borrowed owning struct in a new local deep-copies
   its string fields so two locals never release one allocation. The exception is

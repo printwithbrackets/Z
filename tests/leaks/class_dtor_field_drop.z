@@ -1,0 +1,38 @@
+// A class with a user-written destructor also destroys its owning fields after
+// the destructor runs. The object itself still leaks because `new C()` has no
+// free yet, but the string field is released rather than left live.
+//
+// The second class's destructor clears its field, which exercises the existing
+// behavior that must not double free when the field teardown runs afterwards.
+//
+// The heap array at the top of main is there for the harness rather than the
+// program: a heap array has no free yet, so its block is still live at exit
+// and LeakSanitizer has a report to make, which is what the leak gate in
+// tests/run.c checks for before it looks for a leaked string block.
+class H {
+    string s;
+    H(string v) { s = v; }
+    ~H() { Console.WriteLog("dtor"); }
+}
+
+class Cleared {
+    string s;
+    Cleared(string v) { s = v; }
+    ~Cleared() { Console.WriteLog("cleared"); s = ""; }
+}
+
+int main() {
+    var scratch = new int[2];
+    scratch[0] = 1;
+    Console.WriteLog(scratch.length);
+    {
+        var h = new H("field-" + int_to_string(123456789));
+        Console.WriteLog(h.s);
+    }
+    {
+        var c = new Cleared("other-" + int_to_string(987654321));
+        Console.WriteLog(c.s);
+    }
+    Console.WriteLog("done");
+    return 0;
+}

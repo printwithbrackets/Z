@@ -466,6 +466,7 @@ int main(int argc, char **argv) {
         "dtor_break",
         "dtor_continue",
         "dtor_qmark",
+        "dtor_fields",
         "gvar_string_init",
         "map_tombstone_stress",
         "overflow_isqrt",
@@ -1621,7 +1622,9 @@ int main(int argc, char **argv) {
                                   "struct_copy_index_call",
                                   "struct_reassign_owned",
                                   "param_string_reassign",
-                                  "str_buf_borrowed_places"};
+                                  "str_buf_borrowed_places",
+                                  "struct_dtor_field_drop",
+                                  "class_dtor_field_drop"};
     const char *lk_dir = "tests/leaks";
     if (asan_available(zq)) {
         char leak_out[256];
