@@ -1113,16 +1113,21 @@ static Expr *parse_expr(Parser *p) {
             /* Releasing the destination's old value is only right when the new
              * value is a different allocation. `str_buf_append` is the one
              * builtin that hands back its first argument unchanged whenever the
-             * buffer had room, so this is a transfer and not a replacement: it
-             * frees the very buffer the new value names, and the next append
-             * reads freed memory. That is the in-place growth the runtime's own
-             * comment describes, so the fact belongs to the call rather than to
-             * every caller. Both spellings, because the call has already been
-             * resolved to its runtime symbol by the time the assignment is
-             * built: the arguments had to be type-checked first. */
+             * buffer had room, so when the destination is that same place this
+             * is a transfer and not a replacement: it frees the very buffer the
+             * new value names, and the next append reads freed memory. That is
+             * the in-place growth the runtime's own comment describes, so the
+             * fact belongs to the call rather than to every caller. Any other
+             * destination still owns its old value, which the append does not
+             * consume and the assignment must release. Both spellings, because
+             * the call has already been resolved to its runtime symbol by the
+             * time the assignment is built: the arguments had to be type-checked
+             * first. */
             int transfers = rhs->kind == E_CALL && rhs->name != NULL &&
                             (strcmp(rhs->name, "str_buf_append") == 0 ||
-                             strcmp(rhs->name, "z_str_buf_append") == 0);
+                             strcmp(rhs->name, "z_str_buf_append") == 0) &&
+                            rhs->args != NULL && rhs->nargs >= 1 && rhs->args[0] != NULL &&
+                            same_place(lhs, rhs->args[0]);
             /* A parameter's slot is a borrow: the caller owns the value, and
              * the destructor pass skips parameters for the same reason. Freeing
              * the old string when the parameter is reassigned destroys the

@@ -1623,6 +1623,7 @@ int main(int argc, char **argv) {
                                   "struct_reassign_owned",
                                   "param_string_reassign",
                                   "str_buf_borrowed_places",
+                                  "str_buf_append_other_target",
                                   "struct_dtor_field_drop",
                                   "class_dtor_field_drop"};
     const char *lk_dir = "tests/leaks";
