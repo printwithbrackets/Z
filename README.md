@@ -48,10 +48,17 @@ reachable only through one of those, are all still live at exit. Leaks are the
 safe direction to be wrong in, which is why the frees are wired up per type
 rather than all at once.
 
+<<<<<<< HEAD
 Leaks are also the only thing the suite is not clean of. The suite is 312 checks.
 Only the fifteen cases in `tests/leaks/` are built with AddressSanitizer and run
 with leak detection on, and they assert that no string allocation is still live
 at exit and that the sanitizer reported no error. The other 297 are not run
+=======
+Leaks are also the only thing the suite is not clean of. The suite is 291 checks.
+Only the five cases in `tests/leaks/` are built with AddressSanitizer and run
+with leak detection on, and they assert that no string allocation is still live
+at exit and that the sanitizer reported no error. The other 286 are not run
+>>>>>>> github/main
 under ASan at all, so "the suite is clean under ASan" is a statement about those
 fifteen and not about the rest. And it is a statement about the suite rather than
 about the language:
@@ -1161,7 +1168,11 @@ started from; v2 slices 1–2 and part of slice 3 now sit on top of it.
 
 The two documents are kept side by side on purpose. v2 changes the language, not
 the backend, so the parts of v1 that carry over — the optimizer, the ABI, the
+<<<<<<< HEAD
 diagnostics system, the 312 checks in the suite — are still the spec for the parts that
+=======
+diagnostics system, the 136 golden tests — are still the spec for the parts that
+>>>>>>> github/main
 do not change, and the diff between them is the reviewable part of the rewrite.
 
 ## License

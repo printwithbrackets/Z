@@ -902,7 +902,7 @@ static void expect_semi(Parser *p);
 static Expr *parse_postfix(Parser *p, Expr *e) {
     for (;;) {
         if (at(p, T_QUESTION) && type_is_result(e->type)) {
-            /* `expr?` -- yield the Ok payload, or return the error from here.
+             /* `expr?` -- yield the Ok payload, or return the error from here.
              *
              * This cannot desugar to statements: it is an expression, and the
              * early return has to happen in the middle of evaluating whatever
@@ -1916,12 +1916,15 @@ static Expr *parse_variant_call(Parser *p, VariantDef *vd, UnionDef *owner, cons
     } else {
         for (int i = 0; i < n; i++) {
             args[i] = coerce_value(p, vd->fields[i].type, args[i], args[i]->span);
+<<<<<<< HEAD
             /* The payload owns its bytes for the same reason a struct field
              * does, so a string payload gets the same copy-and-claim pair. */
             if (is_kind(vd->fields[i].type, TK_STRING)) {
                 args[i] = own_string_copy(p, args[i]);
                 args[i] = claim_string_value(args[i]);
             }
+=======
+>>>>>>> github/main
             if (!is_unk(args[i]->type) && !type_equals(args[i]->type, vd->fields[i].type)) {
                 diag_error(args[i]->span, "field '%s' expects '%s' but got '%s'",
                            vd->fields[i].name, type_name(p->ty, vd->fields[i].type),

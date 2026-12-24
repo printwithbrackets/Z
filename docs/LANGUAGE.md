@@ -1505,7 +1505,11 @@ slice 3. Specifically, all of the following is real and tested today, and stays:
 - modules via `import`, `extern`/`export` C interop
 - the full optimizer ladder, DWARF, the diagnostics system with did-you-mean and
   three output formats
+<<<<<<< HEAD
 - 312 checks in all, with `make test-all` green across four `-O` levels
+=======
+- 291 checks in all, with `make test-all` green across four `-O` levels
+>>>>>>> github/main
 
 **Destructors, partially.** `~Type()` is parsed, registered, and expanded into
 calls at the end of a scope. What works, and is tested:
