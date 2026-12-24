@@ -106,11 +106,12 @@ guaranteed](#memory-safety-what-is-and-is-not-guaranteed).
 ### 2. Destruction: destructors run on every exit path, including `?`
 
 **[partial]** The destructor syntax, reverse-declaration-order teardown, and the
-scope-end, `return`, `break`, `continue` and `?` paths work today. A struct
-with no destructor of its own now tears down its owning fields at scope exit.
-A type with a user-written `~Type()` runs that destructor first and then tears
-down its owning fields, for both a `struct` and a `class`. A class with no
-destructor of its own still does not, and its owning fields leak. Panic is not
+scope-end, `return`, `break`, `continue` and `?` paths work today. A struct or
+class with no destructor of its own now tears down its owning fields at scope
+exit. A type with a user-written `~Type()` runs that destructor first and then
+tears down its owning fields, for both a `struct` and a `class`. A captured
+class handle is deliberately skipped, so its field copies leak rather than
+being freed under a closure that can still read them. Panic is not
 a path the language has yet. The `return` path
 is enforced rather than merely correct: returning a local that would be destroyed
 on the way out is a diagnostic, so the one case this section has to worry about
@@ -1519,8 +1520,8 @@ calls at the end of a scope. What works, and is tested:
   local does not draw an unused-local warning, because the destructor call is a
   real use of it
 - a type with a user-written destructor runs that destructor first and then
-  tears down its owning fields, for both a struct and a class, and a struct
-  with no destructor of its own tears down its owning fields at scope
+  tears down its owning fields, for both a struct and a class, and a struct or
+  class with no destructor of its own tears down its owning fields at scope
   exit, field by field in reverse declaration order and recursing into a nested
   owning struct, and storing a borrowed owning struct in a new local deep-copies
   its string fields so two locals never release one allocation. The exception is
@@ -1528,7 +1529,9 @@ calls at the end of a scope. What works, and is tested:
   once, such as a call in the index: that copy borrows the fields and releases
   nothing at scope exit, so the source stays the owner. A captured owning struct
   is also left unreleased when its scope ends, because the capture cell holds
-  the same bytes and a closure over it can escape that scope
+  the same bytes and a closure over it can escape that scope, and a captured
+  class handle is skipped for the same reason so its field copies leak rather
+  than being freed under a live closure
 - a positional struct or union literal copies a string field or payload it is
   given, including an `Ok(...)` or `Err(...)` payload, so the field owns its
   bytes after the statement that made the temporary ends
@@ -1549,10 +1552,12 @@ calls at the end of a scope. What works, and is tested:
 
 What does not work yet, and so does **not** satisfy the rest of section 2:
 
-- a class with no destructor of its own does not destroy its owning fields, and
-  a captured class handle is left unmarked so its destructor is never reached.
-  The object and its field copies leak. The struct form does tear down, as
-  listed above. See `tests/cases/field_drop_gap.z`
+- a captured class handle with owning fields is deliberately skipped, so the
+  object and its field copies leak rather than releasing bytes a closure can
+  still read. The uncaptured form tears its owning fields down and is covered by
+  `tests/leaks/class_field_drop_no_dtor.z`, while `tests/cases/field_drop_gap.z`
+  checks the same shape prints correctly. The class object itself still leaks
+  because `new C()` has no free
 - `string` is owned, copied deeply, released at scope end, released on overwrite,
   and a temporary is released at the end of the statement that made it. Class
   objects, heap arrays and closure cells are still live at exit: those frees need

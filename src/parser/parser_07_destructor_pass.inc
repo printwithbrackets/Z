@@ -48,9 +48,10 @@ static int drop_boundary(Scope *sc) { return sc->is_fn_body || sc->is_lambda_bod
  * caller's list can be sized once. A class handle field gets none of them:
  * classes share by design, so a struct field naming one does not own the
  * object, and running its destructor from here would tear down a value
- * another name still holds. The class case at the top level -- a class
- * variable itself -- still goes through the destructor call in
- * `build_drops`, exactly as before. */
+ * another name still holds. The class variable itself is handled in
+ * `build_drops`, which emits any user destructor and then `emit_field_drops`
+ * through the handle so a class with no destructor still releases its owning
+ * fields. */
 static int place_drop_count(Type *t) {
     if (t == NULL)
         return 0;
@@ -75,9 +76,7 @@ static int var_drop_count(Type *t) {
         st = st->base;
     if (is_kind(st, TK_STRUCT) && st->sdef != NULL) {
         if (st->sdef->is_class) {
-            if (struct_find_dtor(st->sdef) == NULL)
-                return 1;
-            int n = 1;
+            int n = struct_find_dtor(st->sdef) != NULL ? 1 : 0;
             for (int i = 0; i < st->sdef->nfields; i++)
                 n += place_drop_count(st->sdef->fields[i].type);
             return n;
@@ -284,36 +283,41 @@ static Stmt *build_drops(Parser *p, Scope *sc, Span span, const Span *limit) {
         StructDef *sd = st->sdef;
         StructMethod *m = struct_find_dtor(sd);
         if (m == NULL) {
-            /* No destructor of its own, so the fields are the teardown.
-             * Structs only: a class value's owner is the handle itself,
-             * and a class with no destructor has never been torn down
-             * from here -- that stays as it is, because a captured class
-             * receiver is deliberately not marked boxed below and a
-             * destructor reached through one can free a field a closure
-             * still aliases. A struct value sitting in a frame slot has
-             * exactly one owner, so its owning fields can be released
-             * outright -- with two exceptions where the bytes in the slot
-             * name an allocation someone else owns or may still read.
+            /* No destructor of its own, so the fields are the teardown, for
+             * both a struct and a class. A struct value sitting in a frame slot
+             * has exactly one owner, so its owning fields can be released
+             * outright. A class value is a handle, and the object it points at
+             * is shared by design; the variable leaving scope still owns the
+             * copies its constructor or assignments put in those fields, so it
+             * releases them through the handle the same way a destructor call
+             * would.
              *
-             * A captured struct is not dropped here. Its cell holds a copy
-             * of the same bytes, and a closure over it can escape the
-             * creator scope, so releasing the fields at creator return
-             * frees what the escaped closure still reads. Leaving them is
-             * the same trade the captured class below makes: the field
-             * leaks reachable through the cell rather than being freed
-             * under a live reader.
+             * Two exceptions keep the bytes in the slot from being released
+             * when they name an allocation someone else owns or may still read:
+             *
+             * A captured value is not dropped here. A captured struct's cell
+             * holds a copy of the same bytes, and a captured class handle is
+             * reached through a closure, so either one can escape the creator
+             * scope and reading a field after it ends would touch freed bytes.
+             * Leaving them is the trade both forms make: the field leaks
+             * reachable through the cell rather than being freed under a live
+             * reader. For a class handle reached through a closure that is still
+             * the documented exception.
              *
              * A local marked `no_field_drops` holds a borrowed copy the
              * deep copy could not rebuild (an index expression it cannot
              * clone), so its fields alias the source's allocation and the
              * source's own teardown is the one that releases them. */
-            if (!sd->is_class && !v->captured && !v->no_field_drops) {
+            if (!v->captured && !v->no_field_drops) {
                 Expr *slot = new_expr(p, E_VAR, v->decl_span);
                 slot->name = arena_strdup(p->arena, v->name);
                 slot->slot = v->offset;
-                slot->type = st;
+                slot->type = sd->is_class ? type_ptr(p->ty, st) : st;
                 slot->boxed = v->captured;
-                emit_place_drops(p, &items, &k, &cap, slot, v->decl_span);
+                if (sd->is_class)
+                    emit_field_drops(p, &items, &k, &cap, slot, sd, v->decl_span);
+                else
+                    emit_place_drops(p, &items, &k, &cap, slot, v->decl_span);
             }
             continue;
         }

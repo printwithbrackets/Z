@@ -64,8 +64,8 @@ accident.** A `~Type()` method runs when a value's scope ends, in reverse
 declaration order. It works on scope end, on `return` (unwinding every open
 scope, innermost first), on `?` (via `try_drops`), on `break` and `continue`
 (via `jump_floor`), per iteration in a loop body, and at the end of a void
-function. A struct with no destructor of its own now tears down its owning
-fields at scope exit, field by field in reverse declaration order and
+function. A struct or class with no destructor of its own now tears down its
+owning fields at scope exit, field by field in reverse declaration order and
 recursing into a nested owning struct. A type with a user-written destructor
 runs that destructor first and then tears down its owning fields the same way,
 for both a struct and a class. Storing a borrowed owning struct in a
@@ -75,12 +75,13 @@ its index expression more than once (a call in the index): that copy borrows
 the fields and does not release them at scope exit, so the source stays the
 owner. A captured owning struct is likewise left unreleased at the creator
 scope exit, because the capture cell holds the same bytes and a closure over
-it can escape. A class with owning fields and no destructor of its own still
-leaks those fields, and a captured class handle is deliberately left unmarked
-`boxed`, so its destructor is never reached and the object leaks rather than
-double-freeing an aliased field (see the comment at
-`src/parser/parser_07_destructor_pass.inc` `build_drops`, and
-`tests/cases/field_drop_gap.z`).
+it can escape. A captured class handle is the same exception: it is
+deliberately left unmarked `boxed`, so its field teardown is skipped and its
+field copies leak rather than being freed under a closure that can still read
+them (the class object itself always leaks because `new C()` has no free; see
+the comment at `src/parser/parser_07_destructor_pass.inc` `build_drops`,
+`tests/cases/class_field_drop_no_dtor.z`, and
+`tests/leaks/class_field_drop_no_dtor.z`).
 
 **Returning a local that would be destroyed on the way out is now a compile
 error, not a footgun.** `R* f() { var mine = new R(5); return mine; }` is

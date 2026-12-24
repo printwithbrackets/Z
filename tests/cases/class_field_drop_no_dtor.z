@@ -1,0 +1,45 @@
+// A class with owning fields and no destructor of its own tears those fields
+// down at scope exit, matching the struct behavior, and this golden checks the
+// values still read correctly through construction and scope exit. A nested
+// owning struct field is covered too, so the field walk recurses the same way
+// `tests/leaks/class_field_drop_no_dtor.z` checks it does not leak.
+//
+// A captured class handle is the documented exception: it is left unmarked so
+// the creator scope does not release field bytes a closure can still read. The
+// closure here keeps reading after the creator returns, which is what the
+// exception protects.
+struct Inner {
+    string s;
+}
+
+class Boxed {
+    string first;
+    Inner inner;
+    string last;
+    Boxed(string a, string mid, string c) {
+        first = a;
+        inner = new Inner(mid);
+        last = c;
+    }
+}
+
+closure() -> string capture_boxed() {
+    var b = new Boxed("cap" + "tured", "in" + "ner", "ta" + "il");
+    var f = () => b.first;
+    return f;
+}
+
+int main() {
+    {
+        var b = new Boxed("one" + "1", "two" + "2", "three" + "3");
+        Console.WriteLog(b.first);
+        Console.WriteLog(b.inner.s);
+        Console.WriteLog(b.last);
+    }
+    Console.WriteLog("past the class scope");
+    var f = capture_boxed();
+    Console.WriteLog(f());
+    Console.WriteLog(f());
+    Console.WriteLog("done");
+    return 0;
+}

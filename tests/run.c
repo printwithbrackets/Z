@@ -474,6 +474,7 @@ int main(int argc, char **argv) {
         "overflow_isqrt",
         "temp_fuzz",
         "field_drop_gap",
+        "class_field_drop_no_dtor",
         "union_string_payload",
         "namespace",
         "optional_semi",
@@ -1630,6 +1631,7 @@ int main(int argc, char **argv) {
                                   "str_buf_append_other_target",
                                   "struct_dtor_field_drop",
                                   "class_dtor_field_drop",
+                                  "class_field_drop_no_dtor",
                                   "gvar_string_init_expr"};
     const char *lk_dir = "tests/leaks";
     if (asan_available(zq)) {
