@@ -721,10 +721,16 @@ capped at 15 because the receiver is a parameter too, 14 when the method
 returns an aggregate.
 
 **[now]** `namespace N { ... }` and `N.name`. Scoping is real, so two imported
-files can both define `helper` and the program can say which it means. This is
-v1's M13, which the old roadmap called out as a trap to do before any package
-manager: a package manager over a single global namespace distributes
-collisions instead of fixing them.
+files placed in different namespaces can both define `helper` and the program
+can say which it means. Declarations outside any namespace still share one
+global namespace. Two user definitions of the same unqualified top-level
+function name, including one from each of two plain imports, are a compile
+error: `function 'helper' is already defined at <file>:<line>`. The same name
+defined in two different namespaces is fine. Overriding a shipped
+standard-library function with a user definition is still allowed and shadows
+the library one. This is v1's M13, which the old roadmap called out as a trap
+to do before any package manager: a package manager over a single global
+namespace distributes collisions instead of fixing them.
 
 The qualifier is a dot, not `::`: one way to say each thing, and the dotted
 builtin (`Console.WriteLog`) already reads that way. A single-identifier

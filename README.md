@@ -752,7 +752,9 @@ question is, because picking the wrong answer is the expensive way to find out.
   gating yet and every member is reachable as `N.name`. And there is no
   version, no manifest, and no way to say where a dependency lives. Declarations
   outside any namespace still sit in the one global namespace, so two imported
-  files that both define a global `helper` still collide.
+  files that both define a global `helper` collide. That collision is now a
+  compile error, `function 'helper' is already defined at <file>:<line>`, not a
+  silent override.
 
   The order matters. Visibility first (`pub`, with everything unexported by
   default), because it is compiler work and it changes what existing programs
