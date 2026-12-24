@@ -311,15 +311,15 @@ Three tiers of variable share one namespace, and where they collide the
 priority is **lvar, then var, then gvar**:
 
 ```csharp
-gvar base = 10;        // a global: its own storage, not a frame slot
+gvar base = 10;        // a global variable with its own storage
 
 int main() {
-    var base = 99;             // a plain var, which shadows the global
+    var base = 99;             // a plain var, which takes over the global
     lvar what = 1;
     var what = 2;              // both may share a name; lvar wins
 
     Console.WriteLog(base);          // 99
-    Console.WriteLog(gvar(base));    // 10, the global, named on purpose
+    Console.WriteLog(gvar(base));    // 10, called explicitly using gvar()
     Console.WriteLog(what);          // 1
     Console.WriteLog(var(what));     // 2
     return 0;
