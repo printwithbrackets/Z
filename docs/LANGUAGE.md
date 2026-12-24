@@ -106,9 +106,13 @@ guaranteed](#memory-safety-what-is-and-is-not-guaranteed).
 ### 2. Destruction: destructors run on every exit path, including `?`
 
 **[partial]** The destructor syntax, reverse-declaration-order teardown, and the
-scope-end, `return`, `break`, `continue` and `?` paths work today. A type with
-no destructor of its own does not tear down its owning fields; panic is not a
-path the language has yet. The `return` path
+scope-end, `return`, `break`, `continue` and `?` paths work today. A struct or
+class with no destructor of its own now tears down its owning fields at scope
+exit. A type with a user-written `~Type()` runs that destructor first and then
+tears down its owning fields, for both a `struct` and a `class`. A captured
+class handle is deliberately skipped, so its field copies leak rather than
+being freed under a closure that can still read them. Panic is not
+a path the language has yet. The `return` path
 is enforced rather than merely correct: returning a local that would be destroyed
 on the way out is a diagnostic, so the one case this section has to worry about
 cannot be written. `move` exists and is checked for the types that can be
@@ -461,7 +465,10 @@ Added: `->`, `:`, `~` (destructor name). Qualification reuses `.`
 the half-open byte range with either end optional and both clamped. Lengths are
 byte counts throughout: Z has no character type, so in UTF-8 one character is
 several bytes. This is stated once and applies everywhere, including in the
-bounds-check message.
+bounds-check message. A string is immutable, so writing to `s[i]`, to `*p` where
+`p` is `&s[i]`, or to `*b` from `for (auto& b : s)` is a compile error. Reading
+those places is allowed and loads one byte. Build a new string with
+`StringBuilder` or concatenation instead.
 
 ## Types
 
@@ -715,10 +722,16 @@ capped at 15 because the receiver is a parameter too, 14 when the method
 returns an aggregate.
 
 **[now]** `namespace N { ... }` and `N.name`. Scoping is real, so two imported
-files can both define `helper` and the program can say which it means. This is
-v1's M13, which the old roadmap called out as a trap to do before any package
-manager: a package manager over a single global namespace distributes
-collisions instead of fixing them.
+files placed in different namespaces can both define `helper` and the program
+can say which it means. Declarations outside any namespace still share one
+global namespace. Two user definitions of the same unqualified top-level
+function name, including one from each of two plain imports, are a compile
+error: `function 'helper' is already defined at <file>:<line>`. The same name
+defined in two different namespaces is fine. Overriding a shipped
+standard-library function with a user definition is still allowed and shadows
+the library one. This is v1's M13, which the old roadmap called out as a trap
+to do before any package manager: a package manager over a single global
+namespace distributes collisions instead of fixing them.
 
 The qualifier is a dot, not `::`: one way to say each thing, and the dotted
 builtin (`Console.WriteLog`) already reads that way. A single-identifier
@@ -1492,7 +1505,11 @@ slice 3. Specifically, all of the following is real and tested today, and stays:
 - modules via `import`, `extern`/`export` C interop
 - the full optimizer ladder, DWARF, the diagnostics system with did-you-mean and
   three output formats
+<<<<<<< HEAD
+- 312 checks in all, with `make test-all` green across four `-O` levels
+=======
 - 291 checks in all, with `make test-all` green across four `-O` levels
+>>>>>>> github/main
 
 **Destructors, partially.** `~Type()` is parsed, registered, and expanded into
 calls at the end of a scope. What works, and is tested:
@@ -1506,6 +1523,25 @@ calls at the end of a scope. What works, and is tested:
 - nothing at all for a type with no destructor and no owning field, and an owning
   local does not draw an unused-local warning, because the destructor call is a
   real use of it
+- a type with a user-written destructor runs that destructor first and then
+  tears down its owning fields, for both a struct and a class, and a struct or
+  class with no destructor of its own tears down its owning fields at scope
+  exit, field by field in reverse declaration order and recursing into a nested
+  owning struct, and storing a borrowed owning struct in a new local deep-copies
+  its string fields so two locals never release one allocation. The exception is
+  a source whose index cannot be rebuilt without evaluating the index more than
+  once, such as a call in the index: that copy borrows the fields and releases
+  nothing at scope exit, so the source stays the owner. A captured owning struct
+  is also left unreleased when its scope ends, because the capture cell holds
+  the same bytes and a closure over it can escape that scope, and a captured
+  class handle is skipped for the same reason so its field copies leak rather
+  than being freed under a live closure
+- a positional struct or union literal copies a string field or payload it is
+  given, including an `Ok(...)` or `Err(...)` payload, so the field owns its
+  bytes after the statement that made the temporary ends
+- an expression lambda that returns a string copies it on the way out, the same
+  way a statement return does, so releasing the call result cannot free bytes a
+  field or a captured local still points at
 - a function whose body owns something is declined by the inliner, so its drops
   cannot be spliced into a caller's frame
 - teardown on `return` runs *after* the returned value has been computed and
@@ -1520,8 +1556,12 @@ calls at the end of a scope. What works, and is tested:
 
 What does not work yet, and so does **not** satisfy the rest of section 2:
 
-- a type with no destructor of its own does not destroy its owning fields; the
-  recursive default teardown of this section is not implemented
+- a captured class handle with owning fields is deliberately skipped, so the
+  object and its field copies leak rather than releasing bytes a closure can
+  still read. The uncaptured form tears its owning fields down and is covered by
+  `tests/leaks/class_field_drop_no_dtor.z`, while `tests/cases/field_drop_gap.z`
+  checks the same shape prints correctly. The class object itself still leaks
+  because `new C()` has no free
 - `string` is owned, copied deeply, released at scope end, released on overwrite,
   and a temporary is released at the end of the statement that made it. Class
   objects, heap arrays and closure cells are still live at exit: those frees need

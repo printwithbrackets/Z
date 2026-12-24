@@ -44,11 +44,161 @@ static int drop_boundary(Scope *sc) { return sc->is_fn_body || sc->is_lambda_bod
  * frame slot for a struct. Passing the address of a class's *pointer* variable
  * would make `this` point at the frame slot rather than the object, so every
  * field read inside a destructor came back as whatever the frame held. */
+/* The drops one place of type `t` gets from `emit_place_drops` below, so a
+ * caller's list can be sized once. A class handle field gets none of them:
+ * classes share by design, so a struct field naming one does not own the
+ * object, and running its destructor from here would tear down a value
+ * another name still holds. The class variable itself is handled in
+ * `build_drops`, which emits any user destructor and then `emit_field_drops`
+ * through the handle so a class with no destructor still releases its owning
+ * fields. */
+static int place_drop_count(Type *t) {
+    if (t == NULL)
+        return 0;
+    if (is_kind(t, TK_STRING))
+        return 1;
+    if (is_kind(t, TK_STRUCT) && t->sdef != NULL && !t->sdef->is_class) {
+        int n = struct_find_dtor(t->sdef) != NULL ? 1 : 0;
+        for (int i = 0; i < t->sdef->nfields; i++)
+            n += place_drop_count(t->sdef->fields[i].type);
+        return n;
+    }
+    return 0;
+}
+
+static int var_drop_count(Type *t) {
+    if (t == NULL)
+        return 0;
+    if (is_kind(t, TK_STRING))
+        return 1;
+    Type *st = t;
+    if (is_kind(st, TK_PTR) && is_kind(st->base, TK_STRUCT))
+        st = st->base;
+    if (is_kind(st, TK_STRUCT) && st->sdef != NULL) {
+        if (st->sdef->is_class) {
+            int n = struct_find_dtor(st->sdef) != NULL ? 1 : 0;
+            for (int i = 0; i < st->sdef->nfields; i++)
+                n += place_drop_count(st->sdef->fields[i].type);
+            return n;
+        }
+        return place_drop_count(st);
+    }
+    return 0;
+}
+
+static int scope_drop_upper(Scope *sc) {
+    int n = 0;
+    if (sc != NULL)
+        for (int i = 0; i < sc->ndrops; i++)
+            n += var_drop_count(sc->drops[i]->type);
+    return n;
+}
+
+/* Appends one drop statement to a list that grows as it goes. A single
+ * local can now produce several drops (one per owning field), so the list
+ * `build_drops` hands back is no longer bounded by the local count. */
+static void drop_list_append(Parser *p, Stmt ***items, int *k, int *cap, Stmt *s) {
+    if (*k == *cap) {
+        int ncap = *cap > 0 ? *cap * 2 : 4;
+        Stmt **ni = arena_alloc_array(p->arena, (size_t)ncap, sizeof(Stmt *));
+        if (*k > 0)
+            memcpy(ni, *items, (size_t)*k * sizeof(Stmt *));
+        *items = ni;
+        *cap = ncap;
+    }
+    (*items)[(*k)++] = s;
+}
+
+/* A freshly built reference to the same place `e` names, for use as the
+ * base of one more field reference. The original node is read by every
+ * field of a struct, and codegen is free to annotate the nodes it walks,
+ * so each field gets its own shallow copy rather than sharing one. */
+static Expr *place_again(Parser *p, Expr *e) {
+    Expr *n = arena_alloc(p->arena, sizeof(Expr));
+    *n = *e;
+    return n;
+}
+
+static void emit_place_drops(Parser *p, Stmt ***items, int *k, int *cap, Expr *place, Span span);
+
+/* The owning fields of one struct value, appended in reverse declaration order
+ * and recursing into nested owning structs. `base` is an expression naming the
+ * struct's location: a frame slot of struct type, or a class handle whose
+ * pointer names the heap object. */
+static void emit_field_drops(Parser *p, Stmt ***items, int *k, int *cap, Expr *base, StructDef *sd,
+                             Span span) {
+    for (int i = sd->nfields - 1; i >= 0; i--) {
+        Field *f = &sd->fields[i];
+        if (!type_needs_drop(f->type))
+            continue;
+        Expr *fe = new_expr(p, E_FIELD, span);
+        fe->lhs = place_again(p, base);
+        fe->name = arena_strdup(p->arena, f->name);
+        fe->field_off = f->offset;
+        fe->type = f->type;
+        emit_place_drops(p, items, k, cap, fe, span);
+    }
+}
+
+/* The drops for one place of an owning type, appended in reverse field
+ * order and recursing into nested structs.
+ *
+ * A string field is released with the same runtime call a string local
+ * gets. A nested struct with a destructor of its own gets that one call,
+ * with the field's address as the receiver, followed by its own owning
+ * fields, and a nested struct without one recurses. Anything else -- a class
+ * handle, a heap array, an int -- gets nothing here: a class handle is shared
+ * rather than owned by the field (see `place_drop_count`), and a heap array
+ * has no free yet, so releasing even its elements would need the deferred
+ * array work. */
+static void emit_place_drops(Parser *p, Stmt ***items, int *k, int *cap, Expr *place, Span span) {
+    Type *t = place->type;
+    if (is_kind(t, TK_STRING)) {
+        Expr **sargs = arena_alloc_array(p->arena, 1, sizeof(Expr *));
+        sargs[0] = place;
+        Expr *scall = new_expr(p, E_CALL, span);
+        scall->name = arena_strdup(p->arena, "z_str_free");
+        scall->is_extern = 1;
+        scall->args = sargs;
+        scall->nargs = 1;
+        scall->type = type_void(p->ty);
+        Stmt *ss = new_stmt(p, S_EXPR, span);
+        ss->expr = scall;
+        drop_list_append(p, items, k, cap, ss);
+        return;
+    }
+    if (!is_kind(t, TK_STRUCT) || t->sdef == NULL || t->sdef->is_class)
+        return;
+    StructDef *sd = t->sdef;
+    StructMethod *m = struct_find_dtor(sd);
+    if (m != NULL) {
+        char *mang = arena_alloc(p->arena, strlen(sd->name) + strlen(m->name) + 3);
+        snprintf(mang, strlen(sd->name) + strlen(m->name) + 3, "%s__%s", sd->name, m->name);
+        Expr *recv = new_expr(p, E_ADDR, span);
+        recv->lhs = place;
+        recv->type = type_ptr(p->ty, t);
+        Expr **args = arena_alloc_array(p->arena, 1, sizeof(Expr *));
+        args[0] = recv;
+        Expr *call = new_expr(p, E_CALL, span);
+        call->name = mang;
+        call->args = args;
+        call->nargs = 1;
+        call->type = type_void(p->ty);
+        Stmt *s = new_stmt(p, S_EXPR, span);
+        s->expr = call;
+        drop_list_append(p, items, k, cap, s);
+    }
+    emit_field_drops(p, items, k, cap, place, sd, span);
+}
+
 static Stmt *build_drops(Parser *p, Scope *sc, Span span, const Span *limit) {
     if (sc == NULL || sc->ndrops == 0)
         return NULL;
     int n = sc->ndrops;
-    Stmt **items = arena_alloc_array(p->arena, (size_t)n, sizeof(Stmt *));
+    int cap = scope_drop_upper(sc);
+    if (cap < 1)
+        cap = 1;
+    Stmt **items = arena_alloc_array(p->arena, (size_t)cap, sizeof(Stmt *));
     int k = 0;
     for (int i = 0; i < n; i++) {
         Var *v = sc->drops[n - 1 - i];
@@ -125,15 +275,52 @@ static Stmt *build_drops(Parser *p, Scope *sc, Span span, const Span *limit) {
             scall->type = type_void(p->ty);
             Stmt *ss = new_stmt(p, S_EXPR, v->decl_span);
             ss->expr = scall;
-            items[k++] = ss;
+            drop_list_append(p, &items, &k, &cap, ss);
             continue;
         }
         if (!is_kind(st, TK_STRUCT) || st->sdef == NULL)
             continue;
         StructDef *sd = st->sdef;
         StructMethod *m = struct_find_dtor(sd);
-        if (m == NULL)
-            continue; /* a field was owning, not the value itself */
+        if (m == NULL) {
+            /* No destructor of its own, so the fields are the teardown, for
+             * both a struct and a class. A struct value sitting in a frame slot
+             * has exactly one owner, so its owning fields can be released
+             * outright. A class value is a handle, and the object it points at
+             * is shared by design; the variable leaving scope still owns the
+             * copies its constructor or assignments put in those fields, so it
+             * releases them through the handle the same way a destructor call
+             * would.
+             *
+             * Two exceptions keep the bytes in the slot from being released
+             * when they name an allocation someone else owns or may still read:
+             *
+             * A captured value is not dropped here. A captured struct's cell
+             * holds a copy of the same bytes, and a captured class handle is
+             * reached through a closure, so either one can escape the creator
+             * scope and reading a field after it ends would touch freed bytes.
+             * Leaving them is the trade both forms make: the field leaks
+             * reachable through the cell rather than being freed under a live
+             * reader. For a class handle reached through a closure that is still
+             * the documented exception.
+             *
+             * A local marked `no_field_drops` holds a borrowed copy the
+             * deep copy could not rebuild (an index expression it cannot
+             * clone), so its fields alias the source's allocation and the
+             * source's own teardown is the one that releases them. */
+            if (!v->captured && !v->no_field_drops) {
+                Expr *slot = new_expr(p, E_VAR, v->decl_span);
+                slot->name = arena_strdup(p->arena, v->name);
+                slot->slot = v->offset;
+                slot->type = sd->is_class ? type_ptr(p->ty, st) : st;
+                slot->boxed = v->captured;
+                if (sd->is_class)
+                    emit_field_drops(p, &items, &k, &cap, slot, sd, v->decl_span);
+                else
+                    emit_place_drops(p, &items, &k, &cap, slot, v->decl_span);
+            }
+            continue;
+        }
         char *mang = arena_alloc(p->arena, strlen(sd->name) + strlen(m->name) + 3);
         snprintf(mang, strlen(sd->name) + strlen(m->name) + 3, "%s__%s", sd->name, m->name);
         Expr *slot = new_expr(p, E_VAR, v->decl_span);
@@ -177,7 +364,20 @@ static Stmt *build_drops(Parser *p, Scope *sc, Span span, const Span *limit) {
         call->type = type_void(p->ty);
         Stmt *s = new_stmt(p, S_EXPR, v->decl_span);
         s->expr = call;
-        items[k++] = s;
+        drop_list_append(p, &items, &k, &cap, s);
+        /* The user destructor runs first and then the owning fields are
+         * destroyed, which is the order docs/LANGUAGE.md specifies: the
+         * destructor is allowed to use a field before it is released. A
+         * captured value's field bytes can still be read through an escaped
+         * closure, so it keeps the same exception the no-destructor struct
+         * path makes above. */
+        if (!v->captured && !v->no_field_drops) {
+            Expr *fbase = new_expr(p, E_VAR, v->decl_span);
+            fbase->name = arena_strdup(p->arena, v->name);
+            fbase->slot = v->offset;
+            fbase->type = sd->is_class ? type_ptr(p->ty, st) : st;
+            emit_field_drops(p, &items, &k, &cap, fbase, sd, v->decl_span);
+        }
     }
     if (k == 0)
         return NULL;
@@ -213,7 +413,7 @@ static Stmt *build_drops_to(Parser *p, Scope *inner, Scope *stop, Span span) {
         return NULL;
     int cap = 0;
     for (Scope *sc = inner; sc != NULL && sc != stop && !drop_boundary(sc); sc = sc->parent)
-        cap += sc->ndrops;
+        cap += scope_drop_upper(sc);
     if (cap == 0)
         return NULL;
     Stmt **items = arena_alloc_array(p->arena, (size_t)cap, sizeof(Stmt *));
@@ -241,7 +441,7 @@ static Stmt *build_drops_chain(Parser *p, Scope *inner, Span span) {
      * call per recorded local across every scope on the chain. */
     int cap = 0;
     for (Scope *sc = inner; sc != NULL && !drop_boundary(sc); sc = sc->parent)
-        cap += sc->ndrops;
+        cap += scope_drop_upper(sc);
     if (cap == 0)
         return NULL;
     Stmt **items = arena_alloc_array(p->arena, (size_t)cap, sizeof(Stmt *));

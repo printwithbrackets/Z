@@ -442,6 +442,12 @@ static Stmt *parse_var_decl_kind(Parser *p, int prefix) {
         Type *t = declared;
         if (infer)
             t = init->type;
+        /* Keep the byte-pointer marker when a written `int* p = &s[i]` stores a
+         * pointer to a string element, so reads still load one byte and writes
+         * through `p` are rejected like the inferred form. */
+        if (!infer && is_kind(t, TK_PTR) && init->type != NULL && is_kind(init->type, TK_PTR) &&
+            init->type->str_byte_ptr)
+            t->str_byte_ptr = 1;
         if (!infer && is_kind(t, TK_IFACE))
             init = to_iface(p, init, t, start);
         /* A written-out type is a claim about what the variable holds, and an
@@ -479,6 +485,14 @@ static Stmt *parse_var_decl_kind(Parser *p, int prefix) {
         }
         init = own_string_copy(p, init);
         init = claim_string_value(init);
+        /* The var-decl form of the struct copy above: `var copy = h;` for
+         * a struct whose fields are released at scope exit must own its
+         * fields rather than memcpy the source's. When the copy could not
+         * rebuild the value (an index it cannot clone), the local is marked
+         * below so the destructor pass leaves the source's fields alone and
+         * the source releases them itself. */
+        init = own_struct_copy(p, init->type, init);
+        int init_unproven = struct_value_unproven(init->type, init);
         if (t == NULL)
             /* A bare `null` carries no type, but `var p = null` is a pointer
              * declaration in every other language; default to int* so the
@@ -502,6 +516,11 @@ static Stmt *parse_var_decl_kind(Parser *p, int prefix) {
             Var *v = lookup_var_local(p, name);
             if (v != NULL)
                 v->is_lvar = 1;
+        }
+        if (slot >= 0 && init_unproven) {
+            Var *v = lookup_var_local(p, name);
+            if (v != NULL)
+                v->no_field_drops = 1;
         }
         expect_semi(p);
         Stmt *s = new_stmt(p, S_VAR, start);

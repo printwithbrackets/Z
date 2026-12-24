@@ -1,0 +1,37 @@
+// A user-written destructor runs first, then the type's owning fields are
+// destroyed, matching docs/LANGUAGE.md. The field with a destructor logs after
+// the outer destructor, which is the order the spec requires.
+struct Part {
+    int id;
+    ~Part() { Console.WriteLog("part " + int_to_string(this.id)); }
+}
+
+struct Holder {
+    Part part;
+    string label;
+    ~Holder() {
+        Console.WriteLog("holder dtor");
+    }
+}
+
+class Box {
+    Part part;
+    string label;
+    Box(int id, string l) { part = new Part(id); label = l; }
+    ~Box() {
+        Console.WriteLog("box dtor");
+    }
+}
+
+int main() {
+    {
+        var h = new Holder(new Part(1), "held-" + int_to_string(10));
+        Console.WriteLog(h.label);
+    }
+    {
+        var b = new Box(2, "boxed-" + int_to_string(20));
+        Console.WriteLog(b.label);
+    }
+    Console.WriteLog("done");
+    return 0;
+}

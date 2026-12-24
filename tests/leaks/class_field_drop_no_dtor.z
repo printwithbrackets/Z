@@ -1,0 +1,45 @@
+// A class with owning fields and no destructor of its own still tears those
+// fields down at scope exit, field by field in reverse declaration order and
+// recursing into a nested owning struct, the same way a struct does. The
+// object itself still leaks because `new C()` has no free yet, but its string
+// fields are released rather than left live.
+//
+// The heap array at the top of main is there for the harness rather than the
+// program: a heap array has no free yet, so its block is still live at exit
+// and LeakSanitizer has a report to make, which is what the leak gate in
+// tests/run.c checks for before it looks for a leaked string block.
+struct Inner {
+    string s;
+}
+
+class Boxed {
+    string first;
+    Inner inner;
+    string last;
+    Boxed(string a, string mid, string c) {
+        first = a;
+        inner = new Inner(mid);
+        last = c;
+    }
+}
+
+int main() {
+    var scratch = new int[2];
+    scratch[0] = 1;
+    Console.WriteLog(scratch.length);
+    for (var i = 0; i < 3; i = i + 1) {
+        var b = new Boxed("head" + int_to_string(i), "mid" + int_to_string(i),
+                          "tail" + int_to_string(i));
+        Console.WriteLog(b.first);
+        Console.WriteLog(b.inner.s);
+        Console.WriteLog(b.last);
+    }
+    {
+        var b = new Boxed("a" + "1", "b" + "2", "c" + "3");
+        Console.WriteLog(b.first);
+        Console.WriteLog(b.inner.s);
+        Console.WriteLog(b.last);
+    }
+    Console.WriteLog("done");
+    return 0;
+}

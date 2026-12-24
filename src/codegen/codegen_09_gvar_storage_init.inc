@@ -83,6 +83,32 @@ static void emit_global_storage(CG *cg) {
     buf_puts(cg->out, "  .text\n");
 }
 
+/* Evaluates one global's initializer and stores it, releasing the string
+ * temporaries the expression made. The value is spilled into a slot of its own
+ * across the release calls because those emit calls that clobber rax and xmm0,
+ * and the slot is allocated after gen_expr so temp_alloc skips any pinned
+ * temporary. It is not pinned itself, so release_str_temps frees the inner
+ * temporaries without freeing the bytes the global is about to own. */
+static void emit_global_init_expr(CG *cg, const GlobalTable *g) {
+    int saved = cg->npinned;
+    gen_expr(cg, g->init);
+    int t = temp_alloc(cg);
+    if (type_is_float(g->type))
+        store_temp_x(cg, t);
+    else
+        store_temp(cg, t);
+    release_str_temps(cg, saved);
+    if (type_is_float(g->type)) {
+        load_temp_x(cg, t, XMM_ACC);
+        buf_printf(cg->out, "  lea r11, [rip + %s]\n", g->sym);
+        store_float_to(cg, g->type, "r11");
+    } else {
+        load_temp(cg, t, "rax");
+        buf_printf(cg->out, "  mov QWORD PTR [rip + %s], rax\n", g->sym);
+    }
+    cg->temp_top = 0;
+}
+
 /* The initializer pass. Emitted only when something actually needs it, so a
  * program with no computed global carries no extra symbol and no extra call.
  *
@@ -104,6 +130,7 @@ static void emit_global_init(CG *cg) {
     cg->cur_ret_slot = 0;
     cg->temp_top = 0;
     cg->temp_high = 0;
+    cg->npinned = 0;
     cg->cur_sym = "z_ginit";
 
     /* Measured first and discarded, exactly as emit_function does: the frame
@@ -115,7 +142,7 @@ static void emit_global_init(CG *cg) {
         const GlobalTable *g = &cg->globals[i];
         if (g->is_const || g->init == NULL)
             continue;
-        gen_expr(cg, g->init);
+        emit_global_init_expr(cg, g);
     }
     cg->measuring = 0;
     cg->out->len = saved_len;
@@ -130,12 +157,7 @@ static void emit_global_init(CG *cg) {
         const GlobalTable *g = &cg->globals[i];
         if (g->is_const || g->init == NULL)
             continue;
-        gen_expr(cg, g->init);
-        if (type_is_float(g->type)) {
-            buf_printf(cg->out, "  lea r11, [rip + %s]\n", g->sym);
-            store_float_to(cg, g->type, "r11");
-        } else
-            buf_printf(cg->out, "  mov QWORD PTR [rip + %s], rax\n", g->sym);
+        emit_global_init_expr(cg, g);
     }
     buf_puts(cg->out, "  mov rsp, rbp\n  pop rbp\n  ret\n");
 }

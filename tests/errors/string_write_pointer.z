@@ -1,0 +1,6 @@
+int main() {
+    var s = "hello" + int_to_string(1);
+    var p = &s[0];
+    *p = 65;
+    return 0;
+}

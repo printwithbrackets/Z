@@ -1,0 +1,46 @@
+// Reassigning a borrowed string parameter must not free the caller's bytes.
+//
+// AddressSanitizer sees the write into the callee's parameter slot as
+// releasing the caller's allocation; the caller's next read is then a
+// heap-use-after-free. The replacement values are literals so that the
+// regression is leak-clean as well as use-after-free-free, while the heap
+// array keeps one block live at exit so LeakSanitizer has a report to print.
+// The concatenation form is covered by tests/cases/param_string_reassign.z.
+int reassignParam(string x) {
+    x = "literal-param";
+    return 0;
+}
+
+int reassignCapturedParam(string x) {
+    var set = () => {
+        x = "literal-captured";
+        return 0;
+    };
+    set();
+    return 0;
+}
+
+int main() {
+    var scratch = new int[2];
+    scratch[0] = 1;
+    Console.WriteLog(scratch[0]);
+
+    var a = "keep" + int_to_string(1);
+    reassignParam(a);
+    Console.WriteLog(a);
+
+    var b = "keep" + int_to_string(2);
+    var f = (string x) => {
+        x = "literal-lambda";
+        return 0;
+    };
+    f(b);
+    Console.WriteLog(b);
+
+    var c = "keep" + int_to_string(3);
+    reassignCapturedParam(c);
+    Console.WriteLog(c);
+
+    Console.WriteLog("done");
+    return 0;
+}

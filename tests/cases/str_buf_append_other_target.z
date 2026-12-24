@@ -1,0 +1,10 @@
+// The result of `str_buf_append` stored into a different place than its first
+// argument still produces a valid owned string, and the source is consumed.
+int main() {
+    var a = str_buf_new(0);
+    a = str_buf_append(a, "abcdefghijklmn");
+    var c = str_buf_new(0);
+    c = str_buf_append(a, "x");
+    Console.WriteLog(c);
+    return 0;
+}

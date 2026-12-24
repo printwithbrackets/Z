@@ -1,0 +1,29 @@
+// BUG-10: reassigning a no-destructor owning struct must release the
+// destination's old string fields after the new value is evaluated, the
+// way a plain string destination already does. Before the fix the old
+// fields were overwritten by the memcpy and leaked, which LeakSanitizer
+// reported as a leaked string block. Self-assignment stays safe because
+// the stored value is a deep copy made before the old fields are released.
+//
+// The heap array at the top of main is there for the harness rather than the
+// program: a heap array has no free yet, so its block is still live at exit
+// and LeakSanitizer has a report to make.
+struct H {
+    string s;
+    string t;
+}
+
+int main() {
+    var scratch = new int[2];
+    scratch[0] = 1;
+    Console.WriteLog(scratch.length);
+    var c = new H("old" + "1", "old" + "2");
+    c = new H("new" + "1", "new" + "2");
+    Console.WriteLog(c.s);
+    Console.WriteLog(c.t);
+    c = c;
+    Console.WriteLog(c.s);
+    Console.WriteLog(c.t);
+    Console.WriteLog("done");
+    return 0;
+}

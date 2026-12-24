@@ -1,0 +1,30 @@
+// A string payload in a union literal owns its bytes, the same way a string
+// field in a struct literal does (see tests/leaks/struct_string_field.z for
+// the AddressSanitizer side of that shape).
+//
+// A temporary payload used to be released at the end of the statement that
+// made it, leaving the variant holding freed bytes, and a borrowed payload
+// aliased a string the caller still owned. Both shapes copy or claim now, so
+// the payload read back through match is the value that was stored.
+
+enum Msg { Text(string s), Empty }
+
+Result<int, string> fail() { return Err("err" + int_to_string(5)); }
+
+int main() {
+    var m = Text("uni" + int_to_string(9));
+    match m {
+        Text(t) => Console.WriteLog(t),
+        Empty => Console.WriteLog("none"),
+    };
+    var base = "base" + int_to_string(3);
+    var m2 = Text(base);
+    match m2 {
+        Text(t) => Console.WriteLog(t),
+        Empty => Console.WriteLog("none"),
+    };
+    Console.WriteLog(base);
+    Console.WriteLog(match fail() { Ok(_) => "ok", Err(e) => e });
+    Console.WriteLog("done");
+    return 0;
+}

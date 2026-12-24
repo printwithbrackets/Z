@@ -44,7 +44,7 @@
  *
  * Hand-maintained and bumped with the tag, because the build has no other
  * source of truth -- the Makefile knows the C toolchain and not the release. */
-#define Z_VERSION "0.4.1"
+#define Z_VERSION "0.5.0"
 
 /* The name this binary was reached by. `gzz` is a symlink to this same
  * executable, named the way the gcc family names a driver after what it drives
@@ -965,8 +965,10 @@ static int expand_stdlib(Arena *arena, Token **out, int *nout, int *capout, Stri
         for (int i = 0; i < ntoks; i++) {
             /* The per-file terminator is dropped; one is appended after the whole
              * unit is assembled, and the parser stops at the first one it sees. */
-            if (toks[i].kind != T_EOF)
+            if (toks[i].kind != T_EOF) {
+                toks[i].is_stdlib = 1;
                 push_token(arena, out, nout, capout, toks[i]);
+            }
         }
     }
     return 0;

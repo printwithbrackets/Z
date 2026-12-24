@@ -586,6 +586,11 @@ static Expr *parse_unary(Parser *p) {
             e->type = NULL;
         } else {
             e->type = type_ptr(p->ty, operand->type);
+            /* A pointer to a string byte reads one byte through `*p`, the same
+             * way the range-for reference does. Marking it here also lets the
+             * assignment check reject writes through `p`. */
+            if (expr_is_string_byte_place(operand))
+                e->type->str_byte_ptr = 1;
         }
         return e;
     }
@@ -728,6 +733,248 @@ static Expr *claim_string_value(Expr *e) {
     return e;
 }
 
+/* A struct with no destructor of its own but with owning fields.
+ *
+ * The destructor pass tears such a value down field by field (see
+ * parser_07), which is only sound when every copy of the struct owns its
+ * fields outright: a plain struct copy is a memcpy, so two locals would
+ * name one string allocation and both scopes releasing it is a double
+ * free. Storing a borrowed string into a string slot dup's the bytes for
+ * exactly that reason; storing a borrowed struct has to rebuild it field
+ * by field, dup'ing the string fields and recursing into nested owning
+ * structs, which is what the helpers below do. A struct with a destructor
+ * of its own is left alone here, because its destructor already decides
+ * what its fields mean and changing how it is copied is a different job. */
+static int struct_needs_field_drops(Type *t) {
+    if (!is_kind(t, TK_STRUCT) || t->sdef == NULL || t->sdef->is_class)
+        return 0;
+    if (struct_find_dtor(t->sdef) != NULL)
+        return 0;
+    return type_needs_drop(t);
+}
+
+/* Whether a struct type can be rebuilt field by field for the copy above.
+ *
+ * Bail-outs keep this a rewrite of shapes the literal already expresses:
+ * an incomplete type has no final field list yet, and a type parameter is
+ * not settled until monomorphization has substituted it. A property's
+ * backing field is not a positional constructor argument, so a written
+ * literal zeroes it, but the copy below marks its literal `lit_all_fields`
+ * and carries every field, backing fields included, so a property-bearing
+ * type rebuilds like any other and neither drops the property's value nor
+ * aliases it. A by-value recursive struct cannot exist, so the walk
+ * terminates on its own. */
+static int struct_copy_tree_ok(Type *t) {
+    if (!is_kind(t, TK_STRUCT) || t->sdef == NULL || !t->sdef->complete)
+        return 0;
+    for (int i = 0; i < t->sdef->nfields; i++) {
+        Type *ft = t->sdef->fields[i].type;
+        if (ft == NULL || is_kind(ft, TK_TYPEPARAM))
+            return 0;
+        if (is_kind(ft, TK_STRUCT) && ft->sdef != NULL && !ft->sdef->is_class &&
+            !struct_copy_tree_ok(ft))
+            return 0;
+        if (is_kind(ft, TK_ARRAY) && is_kind(ft->base, TK_TYPEPARAM))
+            return 0;
+        if (is_kind(ft, TK_PTR) && is_kind(ft->base, TK_TYPEPARAM))
+            return 0;
+    }
+    return 1;
+}
+
+/* A fresh copy of a place expression (a var, a field chain, an index into
+ * one), or NULL for any other shape. The copy's leaves are read once per
+ * field by the rebuild below, so the original node cannot be shared
+ * between them, and a shape with a side effect in it (a post-increment
+ * index) must not be evaluated more than once at all. */
+static Expr *clone_place(Parser *p, Expr *e) {
+    if (e == NULL)
+        return NULL;
+    Expr *n = new_expr(p, e->kind, e->span);
+    *n = *e;
+    n->span = e->span;
+    switch (e->kind) {
+    case E_VAR:
+        n->name = e->name != NULL ? arena_strdup(p->arena, e->name) : NULL;
+        return n;
+    case E_FIELD:
+        n->lhs = clone_place(p, e->lhs);
+        if (n->lhs == NULL)
+            return NULL;
+        n->name = e->name != NULL ? arena_strdup(p->arena, e->name) : NULL;
+        return n;
+    case E_INDEX:
+        n->lhs = clone_place(p, e->lhs);
+        if (n->lhs == NULL)
+            return NULL;
+        n->rhs = clone_place(p, e->rhs);
+        if (n->rhs == NULL && e->rhs != NULL)
+            return NULL;
+        return n;
+    case E_INT:
+        return n;
+    case E_BINARY:
+        n->lhs = clone_place(p, e->lhs);
+        n->rhs = clone_place(p, e->rhs);
+        if ((e->lhs != NULL && n->lhs == NULL) || (e->rhs != NULL && n->rhs == NULL))
+            return NULL;
+        return n;
+    case E_DEREF:
+        n->lhs = clone_place(p, e->lhs);
+        if (n->lhs == NULL)
+            return NULL;
+        return n;
+    default:
+        return NULL;
+    }
+}
+
+/* `src` rebuilt as a struct literal whose string fields are copies, so
+ * the result owns its fields outright. `src` is a place expression the
+ * caller has already decided is borrowed; every field read below clones
+ * it, because the same source is read once per field. */
+static Expr *deep_struct_copy(Parser *p, Expr *src) {
+    Type *t = src->type;
+    StructDef *sd = t->sdef;
+    /* Every field, property backing fields included: the literal this builds
+     * is marked `lit_all_fields`, so codegen stores each argument at its
+     * field instead of zeroing the backing fields a written literal skips. */
+    Expr **args =
+        arena_alloc_array(p->arena, (size_t)(sd->nfields > 0 ? sd->nfields : 1), sizeof(Expr *));
+    int fi = 0;
+    for (int i = 0; i < sd->nfields; i++) {
+        Field *f = &sd->fields[i];
+        Expr *ref = clone_place(p, src);
+        if (ref == NULL)
+            return src;
+        Expr *fe = new_expr(p, E_FIELD, src->span);
+        fe->lhs = ref;
+        fe->name = arena_strdup(p->arena, f->name);
+        fe->field_off = f->offset;
+        fe->type = f->type;
+        if (is_kind(f->type, TK_STRING)) {
+            args[fi++] = claim_string_value(own_string_copy(p, fe));
+        } else if (is_kind(f->type, TK_STRUCT) && f->type->sdef != NULL &&
+                   !f->type->sdef->is_class && type_needs_drop(f->type)) {
+            args[fi++] = deep_struct_copy(p, fe);
+        } else {
+            args[fi++] = fe;
+        }
+    }
+    Expr *lit = new_expr(p, E_STRUCTLIT, src->span);
+    lit->name = arena_strdup(p->arena, sd->name);
+    lit->args = args;
+    lit->nargs = fi;
+    lit->lit_all_fields = 1;
+    lit->type = t;
+    return lit;
+}
+
+/* Whether a value already run through `own_struct_copy` for a slot of type
+ * `dst` still only borrows its owning fields, so a local holding it must not
+ * release them at scope exit. A place that reaches here was not rebuilt, so
+ * either its type cannot be rebuilt at all or its index cannot be cloned
+ * without evaluating it once per field. A ternary is unproven when either
+ * branch is, and a literal when any struct argument is, because the literal
+ * memcpy's that argument's bytes into the field. Anything else -- a literal,
+ * a call, a `move` -- produces a value nothing else names, exactly as
+ * `own_struct_copy` already assumes. Read only on values the copy has had
+ * its chance at, which is what makes a remaining place a borrow rather than
+ * a fresh value. */
+static int struct_value_unproven(Type *dst, Expr *e) {
+    if (e == NULL || dst == NULL || !struct_needs_field_drops(dst))
+        return 0;
+    if (!type_equals(dst, e->type))
+        return 0;
+    switch (e->kind) {
+    case E_VAR:
+    case E_FIELD:
+    case E_INDEX:
+    case E_DEREF:
+        return 1;
+    case E_TERNARY:
+        return struct_value_unproven(dst, e->rhs) ||
+               (e->args != NULL && e->nargs > 0 ? struct_value_unproven(dst, e->args[0]) : 0);
+    case E_STRUCTLIT:
+        for (int i = 0; i < e->nargs; i++)
+            if (struct_value_unproven(e->args[i]->type, e->args[i]))
+                return 1;
+        return 0;
+    default:
+        return 0;
+    }
+}
+
+/* The value to store into a struct slot of a type in
+ * `struct_needs_field_drops`: a rebuilt copy when `e` is a borrowed struct
+ * value, and `e` itself otherwise (a literal or a call already produces a
+ * value nothing else names). A ternary rebuilds per branch, because only
+ * the taken branch runs, so each branch is copied on its own and the
+ * condition is still evaluated exactly once. A ternary with a branch the
+ * copy cannot rebuild is returned unchanged, and the caller marks the
+ * destination unproven instead, so the copy decision and the drop decision
+ * stop disagreeing. */
+static Expr *own_struct_copy(Parser *p, Type *dst, Expr *e) {
+    if (e == NULL || dst == NULL || !struct_needs_field_drops(dst))
+        return e;
+    if (!type_equals(dst, e->type) || !struct_copy_tree_ok(dst))
+        return e;
+    if (e->kind == E_TERNARY) {
+        Expr *then_e = own_struct_copy(p, dst, e->rhs);
+        Expr *else_e = e->args != NULL && e->nargs > 0 ? own_struct_copy(p, dst, e->args[0]) : NULL;
+        if (struct_value_unproven(dst, then_e) || struct_value_unproven(dst, else_e))
+            return e;
+        Expr *n = new_expr(p, E_TERNARY, e->span);
+        *n = *e;
+        n->rhs = then_e;
+        if (else_e != NULL) {
+            Expr **nargs = arena_alloc_array(p->arena, 1, sizeof(Expr *));
+            nargs[0] = else_e;
+            n->args = nargs;
+        }
+        return n;
+    }
+    if (e->kind != E_VAR && e->kind != E_FIELD && e->kind != E_INDEX && e->kind != E_DEREF)
+        return e;
+    if (clone_place(p, e) == NULL)
+        return e;
+    return deep_struct_copy(p, e);
+}
+
+/* Structural equality for the place expressions that can be the left side of
+ * an assignment and the first argument of `str_buf_append`. Only the shapes
+ * built from variables, fields, indexes, dereferences and literal indexes are
+ * recognised; anything else answers "not the same place", which copies safely
+ * rather than assuming an alias it cannot prove. Pointer identity is checked
+ * first because an implicit `this` field reference and its argument share the
+ * receiver node. */
+static int same_place(const Expr *a, const Expr *b) {
+    if (a == b)
+        return a != NULL;
+    if (a == NULL || b == NULL || a->kind != b->kind)
+        return 0;
+    switch (a->kind) {
+    case E_VAR:
+        return a->name != NULL && b->name != NULL && strcmp(a->name, b->name) == 0 &&
+               a->slot == b->slot && a->gidx == b->gidx;
+    case E_FIELD:
+        return a->name != NULL && b->name != NULL && strcmp(a->name, b->name) == 0 &&
+               same_place(a->lhs, b->lhs);
+    case E_INDEX:
+        return same_place(a->lhs, b->lhs) && same_place(a->rhs, b->rhs);
+    case E_DEREF:
+        return same_place(a->lhs, b->lhs);
+    case E_INT:
+        return a->ival == b->ival;
+    case E_BOOL:
+        return a->ival == b->ival;
+    case E_STRING:
+        return a->str_id == b->str_id;
+    default:
+        return 0;
+    }
+}
+
 static Expr *parse_expr(Parser *p) {
     Expr *lhs = parse_binary(p, 1);
     TokenKind k = cur(p)->kind;
@@ -756,6 +1003,22 @@ static Expr *parse_expr(Parser *p) {
         }
         Expr *rhs = parse_expr(p);
         leave_depth(p);
+        /* `place = str_buf_append(place, s)` for a field, index or dereference:
+         * the call resolution copied `place` into an owned buffer, but the
+         * assignment overwrites that same place with the result, so consuming
+         * the old value is safe and avoids copying the whole buffer on every
+         * append. Only the exact same place unwraps; any other destination the
+         * copy stays, keeping the source the caller still reads intact. A
+         * parameter is never eligible because the caller owns its bytes. */
+        if (!compound && rhs != NULL && rhs->kind == E_CALL && rhs->buf_append_place_copy &&
+            rhs->args != NULL && rhs->nargs == 2 && rhs->args[0] != NULL &&
+            rhs->args[0]->kind == E_CALL && rhs->args[0]->name != NULL &&
+            strcmp(rhs->args[0]->name, "z_str_dup") == 0 && rhs->args[0]->nargs == 1 &&
+            rhs->args[0]->args != NULL && rhs->args[0]->args[0] != NULL &&
+            same_place(lhs, rhs->args[0]->args[0])) {
+            rhs->args[0] = rhs->args[0]->args[0];
+            rhs->buf_append_place_copy = 0;
+        }
         if (!is_lvalue(lhs)) {
             if (!is_unk(lhs->type)) {
                 diag_error(span, "left side of assignment must be a variable");
@@ -768,6 +1031,16 @@ static Expr *parse_expr(Parser *p) {
         e->compound = compound;
         e->lhs = lhs;
         e->rhs = rhs;
+        /* A string is an immutable byte sequence, so a write to one of its
+         * elements is rejected here rather than lowered to a store. This covers
+         * `s[i] = ...`, compound assignments, and `*p = ...` where `p` came
+         * from `&s[i]` or `for (auto& b : s)`. */
+        if (expr_is_string_byte_place(lhs)) {
+            diag_error_code(span, "immutable_string",
+                            "cannot write to a string element: strings are immutable");
+            e->type = NULL;
+            return e;
+        }
         /* Assigning a variable gives it a value again, so a `move` or a
          * `str_buf_append` that emptied it no longer applies to it.
          *
@@ -795,21 +1068,80 @@ static Expr *parse_expr(Parser *p) {
         if (!compound) {
             e->rhs = own_string_copy(p, rhs);
             e->rhs = claim_string_value(e->rhs);
+            /* A struct with owning fields has no destructor to release
+             * them, so the destructor pass releases them field by field
+             * at scope exit -- which needs this store to own them, the
+             * way a string store dup's borrowed bytes above. */
+            e->rhs = own_struct_copy(p, lhs->type, e->rhs);
+            /* A no-destructor owning struct destination releases its old
+             * fields on reassignment, after the new value has been evaluated
+             * (codegen orders the release between the evaluation and the
+             * store, so `c = new H(c.s)` still reads the old value and
+             * `c = c` releases only the bytes the deep copy above replaced).
+             * The release is set only when both halves are proven: the
+             * destination is a plain local that owns its fields (not a
+             * parameter, which is a borrow, and not a local already holding
+             * an unproven borrow, whose old fields belong to its source),
+             * and the stored value owns its own fields. When the stored
+             * value is unproven the old fields leak instead, which is the
+             * smaller fault. The destination local's drop suppression is
+             * restated from the value actually stored, so a proven store
+             * re-enables its drops and an unproven one disables them. A
+             * field or element store restates only suppression, on the root
+             * local, because one borrowed field makes the whole local's
+             * field-by-field teardown unsound while the other fields stay
+             * owned by their source. */
+            if (struct_needs_field_drops(lhs->type)) {
+                Expr *root = lhs;
+                while (root != NULL &&
+                       (root->kind == E_FIELD || root->kind == E_INDEX || root->kind == E_DEREF))
+                    root = root->lhs;
+                Var *dstv = root != NULL && root->kind == E_VAR && root->name != NULL
+                                ? lookup_var(p, root->name)
+                                : NULL;
+                int unproven = struct_value_unproven(lhs->type, e->rhs);
+                if (lhs->kind == E_VAR && dstv != NULL && !dstv->is_param && !unproven &&
+                    !dstv->no_field_drops)
+                    e->frees_old_struct = 1;
+                if (dstv != NULL) {
+                    if (lhs->kind == E_VAR)
+                        dstv->no_field_drops = unproven;
+                    else if (unproven)
+                        dstv->no_field_drops = 1;
+                }
+            }
             /* Releasing the destination's old value is only right when the new
              * value is a different allocation. `str_buf_append` is the one
              * builtin that hands back its first argument unchanged whenever the
-             * buffer had room, so this is a transfer and not a replacement: it
-             * frees the very buffer the new value names, and the next append
-             * reads freed memory. That is the in-place growth the runtime's own
-             * comment describes, so the fact belongs to the call rather than to
-             * every caller. Both spellings, because the call has already been
-             * resolved to its runtime symbol by the time the assignment is
-             * built: the arguments had to be type-checked first. */
+             * buffer had room, so when the destination is that same place this
+             * is a transfer and not a replacement: it frees the very buffer the
+             * new value names, and the next append reads freed memory. That is
+             * the in-place growth the runtime's own comment describes, so the
+             * fact belongs to the call rather than to every caller. Any other
+             * destination still owns its old value, which the append does not
+             * consume and the assignment must release. Both spellings, because
+             * the call has already been resolved to its runtime symbol by the
+             * time the assignment is built: the arguments had to be type-checked
+             * first. */
             int transfers = rhs->kind == E_CALL && rhs->name != NULL &&
                             (strcmp(rhs->name, "str_buf_append") == 0 ||
-                             strcmp(rhs->name, "z_str_buf_append") == 0);
-            if (is_kind(lhs->type, TK_STRING) && !transfers)
-                e->frees_old = 1;
+                             strcmp(rhs->name, "z_str_buf_append") == 0) &&
+                            rhs->args != NULL && rhs->nargs >= 1 && rhs->args[0] != NULL &&
+                            same_place(lhs, rhs->args[0]);
+            /* A parameter's slot is a borrow: the caller owns the value, and
+             * the destructor pass skips parameters for the same reason. Freeing
+             * the old string when the parameter is reassigned destroys the
+             * caller's bytes while the caller still holds them, so the caller's
+             * next read is a heap-use-after-free and its scope exit frees them
+             * again. A local owns its slot and still releases the old value,
+             * and a field or element store still releases the old value because
+             * that storage owns it even when the base is a parameter. */
+            if (is_kind(lhs->type, TK_STRING) && !transfers) {
+                Var *dstv =
+                    lhs->kind == E_VAR && lhs->name != NULL ? lookup_var(p, lhs->name) : NULL;
+                if (dstv == NULL || !dstv->is_param)
+                    e->frees_old = 1;
+            }
         }
         if (compound) {
             /* A compound assignment runs the operator and stores back into the

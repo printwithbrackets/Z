@@ -102,6 +102,33 @@ static void note_str_temp(CG *cg, Expr *e) {
     pin_temp(cg, t);
 }
 
+/* Releases the owning fields of the struct at `base_off` in the value whose
+ * address is held in temp `t_dst`, for an assignment replacing it. Only a
+ * no-destructor struct's fields are released this way, recursing into nested
+ * no-destructor structs: a nested struct with a destructor of its own keeps
+ * this pass out of its fields, exactly as the field-by-field teardown does.
+ * A null or literal string field is skipped by `z_str_free` itself. */
+static void emit_old_struct_field_frees(CG *cg, Type *t, int base_off, int t_dst) {
+    if (!is_kind(t, TK_STRUCT) || t->sdef == NULL || t->sdef->is_class)
+        return;
+    if (struct_find_dtor(t->sdef) != NULL)
+        return;
+    for (int i = 0; i < t->sdef->nfields; i++) {
+        Field *f = &t->sdef->fields[i];
+        int off = base_off + (int)f->offset;
+        if (is_kind(f->type, TK_STRING)) {
+            load_temp(cg, t_dst, "r11");
+            if (off == 0)
+                buf_printf(cg->out, "  mov rdi, QWORD PTR [r11]\n");
+            else
+                buf_printf(cg->out, "  mov rdi, QWORD PTR [r11 + %d]\n", off);
+            buf_printf(cg->out, "  call z_str_free\n");
+        } else if (is_kind(f->type, TK_STRUCT)) {
+            emit_old_struct_field_frees(cg, f->type, off, t_dst);
+        }
+    }
+}
+
 static void gen_expr(CG *cg, Expr *e) {
     gen_expr_body(cg, e);
     note_str_temp(cg, e);
@@ -289,7 +316,8 @@ static void gen_expr_body(CG *cg, Expr *e) {
         gen_addr(cg, e);
         if (is_aggregate(e->type)) {
             /* A struct value is represented by its address. */
-        } else if (is_kind(e->lhs->type, TK_STRING)) {
+        } else if (is_kind(e->lhs->type, TK_STRING) ||
+                   (is_kind(e->lhs->type, TK_PTR) && e->lhs->type->str_byte_ptr)) {
             /* A byte, zero-extended, so a value above 127 reads back as
              * 128..255 rather than as a negative int. The eight-byte load the
              * general path does would read three bytes past the string. */
@@ -347,7 +375,10 @@ static void gen_expr_body(CG *cg, Expr *e) {
         int fi = 0;
         for (int i = 0; i < e->type->sdef->nfields && fi < e->nargs; i++) {
             Field *f = &e->type->sdef->fields[i];
-            if (f->is_prop)
+            /* A literal the parser built for a deep struct copy carries
+             * every field, property backing fields included, while a
+             * written literal zeroes those. */
+            if (f->is_prop && !e->lit_all_fields)
                 continue;
             cg->temp_top = top;
             int faddr = saddr - f->offset;
@@ -988,7 +1019,17 @@ static void gen_expr_body(CG *cg, Expr *e) {
             gen_expr(cg, e->rhs);
             if (is_aggregate(e->type)) {
                 /* Aggregate assignment copies the whole value. rax holds the
-                 * source address. */
+                 * source address. A no-destructor owning struct first
+                 * releases the destination's old fields: the new value has
+                 * been evaluated into the source above, so releasing reads
+                 * only the destination. The source address is spilled first
+                 * because the release calls clobber rax. */
+                if (e->frees_old_struct) {
+                    int tsrc = temp_alloc(cg);
+                    store_temp(cg, tsrc);
+                    emit_old_struct_field_frees(cg, e->type, 0, tA);
+                    load_temp(cg, tsrc, "rax");
+                }
                 buf_printf(cg->out, "  mov rsi, rax\n");
                 load_temp(cg, tA, "rdi");
                 emit_memcpy(cg, type_size(e->type));

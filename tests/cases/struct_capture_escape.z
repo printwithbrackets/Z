@@ -1,0 +1,36 @@
+// BUG-9: a no-destructor owning struct captured by a closure that escapes
+// its creator must not have its fields freed at creator scope exit, because
+// the capture cell still holds the same bytes and the closure reads them
+// after the creator returns. Before the fix the factory return freed the
+// captured struct's string field, so the first call after the return was a
+// heap-use-after-free under AddressSanitizer. The captured struct is
+// deliberately not dropped here, the same trade the class case in
+// build_drops already makes, so the field stays reachable through the cell
+// rather than being released under the closure.
+//
+// This is a golden case rather than a tests/leaks case for that reason: the
+// string field is deliberately left allocated through the closure cell, so
+// LeakSanitizer reports it as an indirect leak through the binding cell and
+// the leak harness, which asserts on any string allocation in the report,
+// cannot accept it. The scratch heap array is kept so the shape matches the
+// leak cases it sits beside.
+struct H {
+    string s;
+}
+
+closure() -> string make_h() {
+    var h = new H("cap" + "1");
+    var f = () => h.s;
+    return f;
+}
+
+int main() {
+    var scratch = new int[2];
+    scratch[0] = 1;
+    Console.WriteLog(scratch.length);
+    var f = make_h();
+    Console.WriteLog(f());
+    Console.WriteLog(f());
+    Console.WriteLog("done");
+    return 0;
+}

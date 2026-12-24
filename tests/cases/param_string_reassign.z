@@ -1,0 +1,49 @@
+// Reassigning a string parameter must not release the caller's value.
+//
+// A parameter's slot is a borrow: the caller owns the value and its scope is
+// what releases it. The destructor pass skips parameters for that reason, but
+// the assignment path still set `frees_old` whenever the destination's type was
+// `string`, so `x = ...` in a callee released the caller's bytes. The caller
+// then read freed memory and released the same allocation again at its own
+// scope exit. The same applies to a lambda parameter and to a parameter a
+// lambda captured.
+int reassignParam(string x) {
+    x = "other" + int_to_string(1);
+    return 0;
+}
+
+int reassignCapturedParam(string x) {
+    var set = () => {
+        x = "captured-other" + int_to_string(3);
+        return 0;
+    };
+    set();
+    return 0;
+}
+
+int main() {
+    var s = "keep" + int_to_string(2);
+    reassignParam(s);
+    Console.WriteLog(s); // keep2
+
+    var t = "borrow" + int_to_string(5);
+    var f = (string x) => {
+        x = "lambda-other" + int_to_string(4);
+        return 0;
+    };
+    f(t);
+    Console.WriteLog(t); // borrow5
+
+    var u = "cap" + int_to_string(6);
+    reassignCapturedParam(u);
+    Console.WriteLog(u); // cap6
+
+    // A local still owns its slot, so reassignment replaces and the final
+    // value is what the scope releases.
+    var mine = "first" + int_to_string(7);
+    mine = "second" + int_to_string(8);
+    Console.WriteLog(mine); // second8
+
+    Console.WriteLog("done");
+    return 0;
+}

@@ -1,6 +1,7 @@
 static Stmt *parse_func(Parser *p, int nested) {
     int fn_tok_start = p->pos;
     Span start = cur(p)->span;
+    int start_is_stdlib = cur(p)->is_stdlib;
     /* Each function owns an id, so a lambda inside it can tell its own locals
      * from the ones it captured. */
     int fn_owner = ++p->func_counter;
@@ -317,6 +318,7 @@ static Stmt *parse_func(Parser *p, int nested) {
     fn->vis_start = ret_is_aggregate ? 1 : 0;
     fn->is_ext = is_ext;
     fn->is_extern = is_extern;
+    fn->is_stdlib = start_is_stdlib;
     fn->is_export = is_export;
     /* `export` publishes the name so C can call it, which needs the body to
      * come from. With a `;` the declaration-only path below handles it, but

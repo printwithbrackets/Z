@@ -117,11 +117,30 @@ struct Expr {
      * stops being owned by anyone. Set by the parser alongside the copy, so both
      * halves of "a string slot owns exactly one value" live in one decision. */
     int frees_old;
+    /* E_ASSIGN storing a no-destructor owning struct: the destination's old
+     * owning fields have to be released after the new value is evaluated and
+     * before the memcpy overwrites them, because the struct has no destructor
+     * to do it and overwriting the bytes is the only other way they stop being
+     * owned by anyone. Set by the parser only when the destination was proven
+     * to own its fields and the stored value was proven to own its own, so
+     * releasing the old ones cannot free the new value's bytes. */
+    int frees_old_struct;
+    /* E_STRUCTLIT built by the parser's deep struct copy rather than written
+     * by the user: its arguments are every field in declaration order,
+     * property backing fields included, where a written literal carries only
+     * the real fields and codegen zeroes the rest. */
+    int lit_all_fields;
     /* Set on a fresh string value that a store or a `return` has taken over, so
      * the code generator does not also release it as a temporary. The two are the
      * same value and it has exactly one owner: the slot, or the caller. */
     int str_result_owned;
     int is_extern; /* E_CALL to an `extern` function: symbol used verbatim */
+    /* E_CALL to str_buf_append whose first argument was a borrowed field,
+     * index or dereference and was wrapped in a str_dup so the runtime cannot
+     * free a value the caller still owns. An assignment that stores the result
+     * straight back into the same place can drop the copy and consume the
+     * place in place, which is what keeps StringBuilder.append amortized. */
+    int buf_append_place_copy;
     /* E_BINARY/E_UNARY: nonzero once loop-invariant code motion has hoisted
      * this expression, holding the frame slot its value was computed into.
      * Zero means "not hoisted", which is safe because slot numbers start at 8. */
@@ -258,6 +277,9 @@ struct Stmt {
     int nparams;
     int locals_bytes; /* total bytes of the function's frame locals (params + locals) */
     int is_entry;     /* the program's entry function */
+    /* 1 when this declaration came from the embedded standard library. A user
+     * definition of the same name shadows it instead of being a duplicate. */
+    int is_stdlib;
     /* The body can reach its closing brace with control still falling through,
      * so the return register holds whatever the last statement left. Set by the
      * parser, which is where the body shape is known; `int main` is the one

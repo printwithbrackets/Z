@@ -123,7 +123,7 @@ class Vec<T> {
     /* The element at `i`.
      *
      * Out of range is a message and a non-zero exit rather than a clamp or a
-     * silent zero. `--bounds` is opt-in, so this is the check that always runs,
+     * silent zero. Bounds checks are on by default, so this is the check that always runs,
      * and a program that indexes a vector wrongly should say which index and
      * which length rather than read whatever the collector left there. */
     T at(int i) {

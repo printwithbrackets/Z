@@ -1,0 +1,30 @@
+// Reading string bytes stays allowed: direct indexing, pointer reads, and both
+// range-for forms over a string. None of these writes to the immutable bytes.
+int main() {
+    var s = "hello" + int_to_string(1);
+
+    Console.WriteLog(s[0]);
+    Console.WriteLog(s[5]);
+
+    var p = &s[0];
+    Console.WriteLog(*p);
+
+    var sum = 0;
+    for (var i = 0; i < len(s); i++) {
+        sum = sum + s[i];
+    }
+    Console.WriteLog(sum);
+
+    var sum2 = 0;
+    for (auto b : s) {
+        sum2 = sum2 + b;
+    }
+    Console.WriteLog(sum2);
+
+    var sum3 = 0;
+    for (auto& b : s) {
+        sum3 = sum3 + *b;
+    }
+    Console.WriteLog(sum3);
+    return 0;
+}

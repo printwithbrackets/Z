@@ -406,6 +406,7 @@ int main(int argc, char **argv) {
         "methodptr",
         "literals",
         "stdlib",
+        "override_stdlib_fn",
         "floats",
         "f32",
         "closures",
@@ -451,9 +452,12 @@ int main(int argc, char **argv) {
         "inline_early_return",
         "licm_cond_arms",
         "str_buf_ownership",
+        "str_buf_borrowed_places",
         "capture_read_fastpaths",
         "capture_param_spill",
         "capture_drop_box",
+        "struct_capture_escape",
+        "lambda_borrowed_return",
         "lambda_drops",
         "assign_index_once",
         "inline_match_arm",
@@ -463,17 +467,23 @@ int main(int argc, char **argv) {
         "dtor_break",
         "dtor_continue",
         "dtor_qmark",
+        "dtor_fields",
         "gvar_string_init",
+        "gvar_string_init_expr",
         "map_tombstone_stress",
         "overflow_isqrt",
         "temp_fuzz",
         "field_drop_gap",
+        "class_field_drop_no_dtor",
+        "union_string_payload",
         "namespace",
         "optional_semi",
         "optional_semi_forward",
         "optional_semi_user_type",
         "generic_field_dup",
         "param_array_len",
+        "param_string_reassign",
+        "string_readonly",
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
         snprintf(path, sizeof path, "%s/%s.z", case_dir, cases[i]);
@@ -613,6 +623,8 @@ int main(int argc, char **argv) {
         "undefined_var",
         "return_owned_local",
         "duplicate_global",
+        "duplicate_function",
+        "dup_import_main",
         "tier_ref_missing",
         "type_mismatch",
         "dup_struct_method",
@@ -700,6 +712,10 @@ int main(int argc, char **argv) {
         "namespace_member",
         "import_as",
         "export_no_body_fn",
+        "string_write_index",
+        "string_write_pointer",
+        "string_write_rangefor",
+        "string_write_postinc",
     };
     for (size_t i = 0; i < sizeof(errs) / sizeof(*errs); i++) {
         snprintf(path, sizeof path, "%s/%s.z", err_dir, errs[i]);
@@ -1599,8 +1615,24 @@ int main(int argc, char **argv) {
      * container is still live at exit and the report is not empty. Only the
      * string blocks are asserted about, which is the part a container's
      * destructor is responsible for. */
-    static const char *leaks[] = {"vec_string", "map_string", "vec_grow_owned", "map_rehash_owned",
-                                  "nested_reassign"};
+    static const char *leaks[] = {"vec_string",
+                                  "map_string",
+                                  "vec_grow_owned",
+                                  "map_rehash_owned",
+                                  "nested_reassign",
+                                  "struct_string_field",
+                                  "struct_field_drop_no_dtor",
+                                  "struct_copy_prop",
+                                  "struct_copy_ternary",
+                                  "struct_copy_index_call",
+                                  "struct_reassign_owned",
+                                  "param_string_reassign",
+                                  "str_buf_borrowed_places",
+                                  "str_buf_append_other_target",
+                                  "struct_dtor_field_drop",
+                                  "class_dtor_field_drop",
+                                  "class_field_drop_no_dtor",
+                                  "gvar_string_init_expr"};
     const char *lk_dir = "tests/leaks";
     if (asan_available(zq)) {
         char leak_out[256];

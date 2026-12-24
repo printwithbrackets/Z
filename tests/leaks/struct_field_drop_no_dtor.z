@@ -1,0 +1,44 @@
+// A struct with no destructor of its own still owns its string fields, so
+// leaving its scope tears those fields down field by field, in reverse
+// declaration order and recursing into a nested owning struct.
+//
+// The struct literal copies borrowed string arguments into the fields (see
+// tests/leaks/struct_string_field.z), so each field owns bytes nobody else
+// names and releasing them at scope exit is the drop, not a use-after-free
+// in waiting.
+//
+// The heap array at the top of main is there for the harness rather than the
+// program: a heap array has no free yet, so its block is still live at exit
+// and LeakSanitizer has a report to make, which is what the leak gate in
+// tests/run.c checks for before it looks for a leaked string block.
+struct Inner {
+    string s;
+}
+
+struct Holder {
+    string first;
+    Inner inner;
+    string last;
+}
+
+int main() {
+    var scratch = new int[2];
+    scratch[0] = 1;
+    Console.WriteLog(scratch.length);
+    for (var i = 0; i < 3; i = i + 1) {
+        var h = new Holder("head" + int_to_string(i), new Inner("mid" + int_to_string(i)),
+                           "tail" + int_to_string(i));
+        Console.WriteLog(h.first);
+        Console.WriteLog(h.inner.s);
+        Console.WriteLog(h.last);
+    }
+    {
+        var h = new Holder("a", new Inner("b"), "c");
+        var copy = h;
+        Console.WriteLog(copy.first);
+        Console.WriteLog(copy.inner.s);
+        Console.WriteLog(copy.last);
+    }
+    Console.WriteLog("done");
+    return 0;
+}

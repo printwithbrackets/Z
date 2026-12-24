@@ -1,0 +1,4 @@
+import "dup_import_a.z";
+import "dup_import_b.z";
+
+int main() { return helper(); }

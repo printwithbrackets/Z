@@ -1,0 +1,34 @@
+// BUG-8(b): copying a no-destructor owning struct through a ternary must
+// deep-copy whichever branch is taken, so the copy scope releasing its
+// fields cannot free the taken branch's allocation. Before the fix the copy
+// decision returned the ternary unchanged while the drop decision still
+// freed every field, which was a heap-use-after-free reading the source
+// after the copy scope ended.
+//
+// The heap array at the top of main is there for the harness rather than the
+// program: a heap array has no free yet, so its block is still live at exit
+// and LeakSanitizer has a report to make.
+struct H {
+    string s;
+}
+
+int main() {
+    var scratch = new int[2];
+    scratch[0] = 1;
+    Console.WriteLog(scratch.length);
+    var a = new H("tern" + "1");
+    var other = new H("othr" + "2");
+    {
+        var b = true ? a : other;
+        Console.WriteLog(b.s);
+    }
+    Console.WriteLog(a.s);
+    {
+        var c = false ? a : other;
+        Console.WriteLog(c.s);
+    }
+    Console.WriteLog(other.s);
+    Console.WriteLog(a.s);
+    Console.WriteLog("done");
+    return 0;
+}

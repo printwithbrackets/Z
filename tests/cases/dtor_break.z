@@ -1,15 +1,13 @@
 // Destructor on `break`: drops run when a loop is left early.
 //
-// README:54-59 says destructors do NOT run on `break`, but the compiler now
-// unwinds them (see `build_drops_to` in src/parser.c and the `jumps` case in
-// tests/cases/destructors.z, which passes). This test pins that behavior with
-// owning locals: each iteration owns a `Tracked`, and `break` must drop the
-// current iteration's value without dropping the outer scope's.
+// Pins the current implemented behavior, matching the README destructor
+// section: destructors run on scope end, `return`, `?`, `break`, and
+// `continue`, and per iteration in a loop body (see `build_drops_to` in
+// src/parser.c and the `jumps` case in tests/cases/destructors.z). So `break`
+// must drop the current iteration's value without dropping the outer scope's.
 //
-// Actual behavior (verified 2026-10-11, `make test` green): drops run on
-// `break`, innermost first, and the harness has no xfail support so this is a
-// passing golden test, not an expected failure. If the compiler regresses to
-// the README behavior, the `drop 11` line below will be missing.
+// This is a passing golden test: each iteration owns a `Tracked`, and the
+// `drop 11` line below confirms that the early drop happens.
 class Tracked {
     int id;
     Tracked(int v) { this.id = v; }

@@ -1,0 +1,35 @@
+// BUG-8(c): copying a no-destructor owning struct out of an index whose
+// index expression cannot be cloned (a call, which must not run once per
+// field) cannot be rebuilt field by field, so the copy is a plain borrow
+// and must not drop its fields at scope exit. Before the fix the copy
+// decision returned the borrowed value unchanged while the drop decision
+// still freed every field, which was a heap-use-after-free reading the
+// array element after the copy scope ended. The source stays the owner, so
+// the copy dropping nothing is the sound behaviour, and the element's field
+// is released explicitly at the end because a heap array has no teardown of
+// its own yet.
+//
+// The heap array at the top of main is there for the harness rather than the
+// program: a heap array has no free yet, so its block is still live at exit
+// and LeakSanitizer has a report to make.
+struct H {
+    string s;
+}
+
+int idx() { return 0; }
+
+int main() {
+    var scratch = new int[2];
+    scratch[0] = 1;
+    Console.WriteLog(scratch.length);
+    var arr = new H[1];
+    arr[0] = new H("idx" + "1");
+    {
+        var b = arr[idx()];
+        Console.WriteLog(b.s);
+    }
+    Console.WriteLog(arr[0].s);
+    arr[0].s = "";
+    Console.WriteLog("done");
+    return 0;
+}

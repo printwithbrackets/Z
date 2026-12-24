@@ -303,7 +303,7 @@ Console.WriteLog(abs(sin(TURN)) < 8 ? 1 : 0);   // 1
 
 Angles outside one turn wrap, and the result is exactly periodic, so you can
 pass a raw counter without normalizing it first. They are computed with an
-integer CORDIC — no `libm`, no floating point, and the same answer on every
+integer CORDIC — no `libm`, no floating point arithmetic, and the same answer on every
 machine. Accuracy is a little under 7 ulp of Q30 (about 6e-9) over a full turn,
 which is far more than a game needs and far better than a lookup table.
 
@@ -1587,8 +1587,9 @@ for (var i = 0; i < 3; i = i + 1) { var t = new Tracked(i); }
 
 It also runs on `return`, `break`, `continue` and `?`, unwinding every open
 scope innermost first; a `?` builds its drop list where it is written, so a
-local declared after it is not dropped. A type with no destructor of its own
-does not tear down its owning fields.
+local declared after it is not dropped. A struct with no destructor of its own
+tears down its owning fields at scope exit. A class with no destructor of its
+own still does not, so its owning fields leak.
 
 A `string` is owned too. It is copied deeply on every store, released when its
 scope ends, and released again when a slot is overwritten — so this is bounded:

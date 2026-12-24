@@ -1,0 +1,27 @@
+// ASan gate for `str_buf_append` assigned to a different destination.
+//
+// The assignment `dst = str_buf_append(src, s)` consumes `src` and stores the
+// result in `dst`. Only when `dst` is the same place as `src` is the old value
+// of `dst` the consumed buffer. For any other destination the old value is
+// unrelated and has to be released, otherwise every buffer replaced this way
+// leaks.
+//
+// The heap array allocated in leakScratch is there for the harness rather than
+// the program: a heap array has no free yet, so its block is still live at exit
+// and LeakSanitizer has a report to make.
+int leakScratch() {
+    var t = new int[2];
+    return t.length;
+}
+
+int main() {
+    Console.WriteLog(leakScratch());
+
+    var a = str_buf_new(0);
+    a = str_buf_append(a, "abcdefghijklmn");
+    var c = str_buf_new(0);
+    c = str_buf_append(a, "x");
+    Console.WriteLog(c);
+
+    return 0;
+}

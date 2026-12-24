@@ -445,7 +445,17 @@ StructMethod *struct_find_dtor(StructDef *sd) {
     return NULL;
 }
 
-int type_needs_drop(Type *t) {
+/* Deepest nested struct/class climb one drop decision will follow. A class
+ * handle can point back at its own class, so the walk needs both a seen list
+ * and a hard stop instead of trusting the type graph to be a tree. */
+#define TYPE_DROP_MAX_DEPTH 64
+
+/* The recursive walk behind type_needs_drop. `seen` holds the struct
+ * definitions already being inspected on this branch, because a class handle
+ * can point back at itself (`class Node { Node* next; }`) and an unguarded
+ * field scan would recurse forever. A type already on the branch owns nothing
+ * further for this question, so the back edge answers 0. */
+static int type_needs_drop_from(Type *t, StructDef **seen, int nseen) {
     if (t == NULL)
         return 0;
     if (t->kind == TK_STRING) {
@@ -465,10 +475,27 @@ int type_needs_drop(Type *t) {
          * struct, and it is why `new Tracked()` has to be destroyed. A pointer
          * to a *struct* is a borrow: the struct is still in its owner's frame,
          * so the pointer owns nothing and dropping through it would free
-         * something the frame still holds. */
+         * something the frame still holds.
+         *
+         * A class with no destructor of its own still owns its owning fields,
+         * so the variable leaving scope has to release those field copies at
+         * scope exit, the same way a struct's fields are released. */
         if (t->base != NULL && t->base->kind == TK_STRUCT && t->base->sdef != NULL &&
-            t->base->sdef->is_class)
-            return struct_find_dtor(t->base->sdef) != NULL;
+            t->base->sdef->is_class) {
+            StructDef *sd = t->base->sdef;
+            if (struct_find_dtor(sd) != NULL)
+                return 1;
+            for (int i = 0; i < nseen; i++)
+                if (seen[i] == sd)
+                    return 0;
+            if (nseen >= TYPE_DROP_MAX_DEPTH)
+                return 0;
+            seen[nseen] = sd;
+            for (int i = 0; i < sd->nfields; i++)
+                if (type_needs_drop_from(sd->fields[i].type, seen, nseen + 1))
+                    return 1;
+            return 0;
+        }
         return 0;
     }
     if (t->kind == TK_ARRAY) {
@@ -476,7 +503,7 @@ int type_needs_drop(Type *t) {
          * array of a struct is not, unless the element is. */
         if (t->base == NULL)
             return 0;
-        return type_needs_drop(t->base);
+        return type_needs_drop_from(t->base, seen, nseen);
     }
     if (t->kind != TK_STRUCT)
         return 0;
@@ -485,10 +512,21 @@ int type_needs_drop(Type *t) {
         return 0;
     if (struct_find_dtor(sd) != NULL)
         return 1;
+    for (int i = 0; i < nseen; i++)
+        if (seen[i] == sd)
+            return 0;
+    if (nseen >= TYPE_DROP_MAX_DEPTH)
+        return 0;
+    seen[nseen] = sd;
     for (int i = 0; i < sd->nfields; i++)
-        if (type_needs_drop(sd->fields[i].type))
+        if (type_needs_drop_from(sd->fields[i].type, seen, nseen + 1))
             return 1;
     return 0;
+}
+
+int type_needs_drop(Type *t) {
+    StructDef *seen[TYPE_DROP_MAX_DEPTH];
+    return type_needs_drop_from(t, seen, 0);
 }
 
 StructMethod *struct_find_method(StructDef *sd, const char *name) {

@@ -1,5 +1,14 @@
 /* ---- generic helpers ---- */
 
+/* Defined in parser_05, where every other string store lives: a borrowed
+ * string being stored into a string field of a struct or union literal below
+ * is copied, and a fresh one is claimed, exactly as a plain assignment, a var
+ * decl and a return already do. Forward-declared here because this section is
+ * included first. */
+static Expr *own_string_copy(Parser *p, Expr *e);
+static Expr *claim_string_value(Expr *e);
+static Expr *own_struct_copy(Parser *p, Type *dst, Expr *e);
+
 /* Saves the active type-parameter bindings, so an instantiation that runs inside
  * another one -- `Vec<Vec<int>>` builds the inner `Vec<int>` while the outer
  * `Vec` is still being instantiated -- puts the outer ones back afterwards.
@@ -661,6 +670,12 @@ static Expr *parse_call(Parser *p, char *name, Span span, int via_surface) {
         if (!is_unk(args[0]->type) && !type_equals(args[0]->type, slot))
             diag_error(args[0]->span, "argument 1 of '%s' expects '%s' but got '%s'", name,
                        type_name(p->ty, slot), type_name(p->ty, args[0]->type));
+        /* A string payload owns its bytes, so it gets the same copy-and-claim
+         * pair as a variant field does in parse_variant_call. */
+        if (is_kind(slot, TK_STRING)) {
+            args[0] = own_string_copy(p, args[0]);
+            args[0] = claim_string_value(args[0]);
+        }
         Expr *u = new_expr(p, E_UNIONLIT, span);
         u->variant = &want->udef->variants[is_ok ? 0 : 1];
         u->args = args;
@@ -704,26 +719,41 @@ static Expr *parse_call(Parser *p, char *name, Span span, int via_surface) {
             /* `str_buf_append` consumes its first argument.
              *
              * The call takes the buffer and hands back either the same buffer or a
-             * new one, and only the runtime knows which. Marking the argument as
-             * moved is what makes one rule work for both: the scope teardown skips
-             * a moved variable, and reading one afterwards is a diagnostic rather
-             * than a use of bytes the call has already released.
+             * new one, and only the runtime knows which. Marking an owned bare
+             * local as moved is what makes one rule work for both: the scope
+             * teardown skips a moved variable, and reading one afterwards is a
+             * diagnostic rather than a use of bytes the call has already released.
              *
-             * Only a bare variable is marked. A field is not: `StringBuilder.append`
-             * passes `buf`, and the assignment that receives the result overwrites
-             * the field in the same statement, so there is nothing to skip and
-             * nothing later that could read the released buffer. Marking it would
-             * make the second append an error.
-             *
-             * The assignment path clears the flag again, so `buf = str_buf_append(
-             * buf, s)` can be repeated -- which is how the builder is written, and
-             * how `temporaries.z` exercises it. */
-            if ((strcmp(name, "str_buf_append") == 0 || strcmp(name, sym) == 0) && n == 2 &&
-                args[0]->kind == E_VAR && args[0]->name != NULL) {
-                Var *taken = lookup_var(p, args[0]->name);
-                if (taken != NULL) {
-                    taken->is_moved = 1;
-                    taken->move_span = args[0]->span;
+             * A parameter or global is a borrow, and a field, index or dereference
+             * names bytes something else still owns. The runtime may free/realloc
+             * what it is handed, so those cannot be consumed in place: they are
+             * copied into an owned buffer first, and the copy is claimed so the
+             * temporary machinery does not release it after the call consumed it.
+             * The one exception is `place = str_buf_append(place, s)` for a field,
+             * index or dereference, where the assignment overwrites the same place
+             * with the result; the assignment parser drops the copy for that
+             * exact shape so `StringBuilder.append` stays amortized. */
+            if ((strcmp(name, "str_buf_append") == 0 || strcmp(name, sym) == 0) && n == 2) {
+                Expr *place = args[0];
+                if (place->kind == E_VAR && place->name != NULL) {
+                    Var *taken = lookup_var(p, place->name);
+                    if (taken != NULL && !taken->is_param && !taken->is_global) {
+                        taken->is_moved = 1;
+                        taken->move_span = place->span;
+                    } else if (taken != NULL) {
+                        args[0] = claim_string_value(own_string_copy(p, place));
+                        e->args[0] = args[0];
+                    }
+                } else if (place->kind == E_FIELD || place->kind == E_INDEX ||
+                           place->kind == E_DEREF) {
+                    if (expr_is_borrowed_string(place)) {
+                        args[0] = claim_string_value(own_string_copy(p, place));
+                        e->args[0] = args[0];
+                        e->buf_append_place_copy = 1;
+                    }
+                } else if (expr_is_borrowed_string(place)) {
+                    args[0] = claim_string_value(own_string_copy(p, place));
+                    e->args[0] = args[0];
                 }
             }
             if (strcmp(name, "hold") == 0 && n == 1 && !is_unk(args[0]->type) &&
@@ -850,6 +880,21 @@ static Expr *parse_call(Parser *p, char *name, Span span, int via_surface) {
     return e;
 }
 
+/* True when `e` names a byte inside a string, which is a read-only place.
+ * A direct index into a string is one, and so is a dereference of a pointer
+ * marked str_byte_ptr: that is the pointer `for (auto& b : s)` binds and the
+ * one `&s[i]` now produces, so writes through either spelling are caught. */
+static int expr_is_string_byte_place(const Expr *e) {
+    if (e == NULL)
+        return 0;
+    if (e->kind == E_INDEX)
+        return e->lhs != NULL && (is_kind(e->lhs->type, TK_STRING) ||
+                                  (is_kind(e->lhs->type, TK_PTR) && e->lhs->type->str_byte_ptr));
+    if (e->kind == E_DEREF)
+        return e->lhs != NULL && is_kind(e->lhs->type, TK_PTR) && e->lhs->type->str_byte_ptr;
+    return 0;
+}
+
 /* Postfix suffixes: indexing, .length, postfix ++/--, and `?`. */
 static Expr *parse_postfix(Parser *p, Expr *e);
 static void expect_semi(Parser *p);
@@ -857,7 +902,7 @@ static void expect_semi(Parser *p);
 static Expr *parse_postfix(Parser *p, Expr *e) {
     for (;;) {
         if (at(p, T_QUESTION) && type_is_result(e->type)) {
-            /* `expr?` -- yield the Ok payload, or return the error from here.
+             /* `expr?` -- yield the Ok payload, or return the error from here.
              *
              * This cannot desugar to statements: it is an expression, and the
              * early return has to happen in the middle of evaluating whatever
@@ -1373,6 +1418,14 @@ static Expr *parse_postfix(Parser *p, Expr *e) {
                 e->ival = 0;
                 continue;
             }
+            if (expr_is_string_byte_place(e)) {
+                diag_error_code(span, "immutable_string",
+                                "cannot write to a string element: strings are immutable");
+                e = new_expr(p, E_INT, span);
+                e->type = type_int(p->ty);
+                e->ival = 0;
+                continue;
+            }
             Expr *inc = new_expr(p, E_POSTINC, span);
             inc->op = op;
             inc->lhs = e;
@@ -1546,6 +1599,23 @@ static Expr *parse_new_args(Parser *p, Span start, Type *st, const char *written
                 continue;
             if (fi < n)
                 args[fi] = coerce_value(p, f->type, args[fi], args[fi]->span);
+            /* A string field owns its bytes, so the argument has to own them
+             * too. Without this a temporary built for the argument is released
+             * at the end of the statement and the field reads freed memory from
+             * then on, and a borrowed argument leaves the field aliasing a
+             * string the caller still owns. The same copy-and-claim pair a
+             * plain assignment makes. */
+            if (fi < n && is_kind(f->type, TK_STRING)) {
+                args[fi] = own_string_copy(p, args[fi]);
+                args[fi] = claim_string_value(args[fi]);
+            }
+            /* A nested struct field with owning fields of its own is the
+             * same problem one level down: the literal memcpy's the
+             * argument, so a borrowed argument hands the field bytes the
+             * caller still owns, and both scopes releasing them is a
+             * double free. Rebuild it the same way. */
+            if (fi < n)
+                args[fi] = own_struct_copy(p, f->type, args[fi]);
             if (fi < n && !is_unk(args[fi]->type) && !type_equals(args[fi]->type, f->type)) {
                 diag_error(args[fi]->span, "field '%s' expects '%s' but got '%s'", f->name,
                            type_name(p->ty, f->type), type_name(p->ty, args[fi]->type));
@@ -1846,6 +1916,15 @@ static Expr *parse_variant_call(Parser *p, VariantDef *vd, UnionDef *owner, cons
     } else {
         for (int i = 0; i < n; i++) {
             args[i] = coerce_value(p, vd->fields[i].type, args[i], args[i]->span);
+<<<<<<< HEAD
+            /* The payload owns its bytes for the same reason a struct field
+             * does, so a string payload gets the same copy-and-claim pair. */
+            if (is_kind(vd->fields[i].type, TK_STRING)) {
+                args[i] = own_string_copy(p, args[i]);
+                args[i] = claim_string_value(args[i]);
+            }
+=======
+>>>>>>> github/main
             if (!is_unk(args[i]->type) && !type_equals(args[i]->type, vd->fields[i].type)) {
                 diag_error(args[i]->span, "field '%s' expects '%s' but got '%s'",
                            vd->fields[i].name, type_name(p->ty, vd->fields[i].type),

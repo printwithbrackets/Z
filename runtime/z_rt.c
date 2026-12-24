@@ -66,7 +66,8 @@ static void z_size_overflow(void) {
 
 /* ---- fixed-point trigonometry ----
  *
- * Z has no floating point type, so trig is integer-only and fully
+ * The builtin sqrt, sin and cos are integer operations by design, even
+ * though Z has float and f32 types. Trig here is integer-only and fully
  * deterministic: the same angle gives the same result on every machine, which
  * floating point could not promise. A full turn is TRIG_TURN units and results
  * are Q30, so sin(TRIG_TURN/4) is exactly 1 << 30. Angles outside one turn are

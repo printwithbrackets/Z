@@ -1,0 +1,25 @@
+// A struct with a user-written destructor still owns its string fields.
+// Leaving its scope runs the destructor first and then destroys the owning
+// fields, so the string field is released even when the destructor does not
+// clear it.
+//
+// The heap array at the top of main is there for the harness rather than the
+// program: a heap array has no free yet, so its block is still live at exit
+// and LeakSanitizer has a report to make, which is what the leak gate in
+// tests/run.c checks for before it looks for a leaked string block.
+struct H {
+    string s;
+    ~H() { Console.WriteLog("dtor"); }
+}
+
+int main() {
+    var scratch = new int[2];
+    scratch[0] = 1;
+    Console.WriteLog(scratch.length);
+    {
+        var h = new H("field-" + int_to_string(123456789));
+        Console.WriteLog(h.s);
+    }
+    Console.WriteLog("done");
+    return 0;
+}

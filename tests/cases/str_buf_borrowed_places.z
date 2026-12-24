@@ -1,0 +1,57 @@
+// `str_buf_append` only consumes a buffer the caller owns outright.
+//
+// A field, an element, a dereference and a parameter are all borrowed places:
+// the runtime may free the old buffer when it reallocates, so handing it one
+// of those used to leave the place holding freed bytes. They are copied into
+// an owned buffer first now, so the original stays intact and the result owns
+// the appended bytes.
+//
+// Self-assignment into a field, an element or a dereference still consumes the
+// place directly because the assignment overwrites it with the result, which
+// is the form the standard library's StringBuilder uses to stay amortized.
+struct H {
+    string s;
+}
+
+void appendFromParam(string s) {
+    var c = str_buf_append(s, "longstringlongstring");
+    Console.WriteLog(s);
+    Console.WriteLog(c);
+}
+
+int main() {
+    // A struct field: the field survives with its own bytes.
+    var h = new H("abc" + int_to_string(1));
+    var cf = str_buf_append(h.s, "longstringlongstring");
+    Console.WriteLog(h.s);
+    Console.WriteLog(cf);
+
+    // An array element: same, the element is not released by the call.
+    var arr = new string[1];
+    arr[0] = "abc" + int_to_string(1);
+    var ci = str_buf_append(arr[0], "longstringlongstring");
+    Console.WriteLog(arr[0]);
+    Console.WriteLog(ci);
+
+    // A dereference of a local's address.
+    var s = "abc" + int_to_string(1);
+    var p = &s;
+    var cd = str_buf_append(*p, "longstringlongstring");
+    Console.WriteLog(*p);
+    Console.WriteLog(cd);
+
+    // A parameter is a borrow from the caller, so the call cannot free it.
+    appendFromParam("abc" + int_to_string(1));
+
+    // The self-assignment forms still work and consume the old buffer in place.
+    h.s = str_buf_append(h.s, "!");
+    Console.WriteLog(h.s);
+
+    arr[0] = str_buf_append(arr[0], "!");
+    Console.WriteLog(arr[0]);
+
+    *p = str_buf_append(*p, "!");
+    Console.WriteLog(s);
+
+    return 0;
+}

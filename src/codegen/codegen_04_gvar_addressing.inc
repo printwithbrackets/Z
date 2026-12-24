@@ -54,7 +54,8 @@ static void gen_addr(CG *cg, Expr *e) {
          * scaling. The length lives in the header, so there is a bound to check
          * it against exactly as an array has one at ptr[-8]. */
         int is_str = is_kind(e->lhs->type, TK_STRING);
-        int esz = is_str ? 1 : type_size(e->lhs->type->base);
+        int is_byte_ptr = is_kind(e->lhs->type, TK_PTR) && e->lhs->type->str_byte_ptr;
+        int esz = (is_str || is_byte_ptr) ? 1 : type_size(e->lhs->type->base);
         int t = temp_alloc(cg);
         gen_expr(cg, e->lhs); /* base pointer */
         /* A null array or string base would otherwise fault reading its length
