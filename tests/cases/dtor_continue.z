@@ -1,13 +1,14 @@
 // Destructor on `continue`: drops run when an iteration is skipped.
 //
-// Same note as dtor_break.z: README:54-59 says `continue` does not unwind,
-// but it does now (`build_drops_to` + `destructors.z` `jumps` case). Each
-// iteration owns a `Tracked`; `continue` must drop the current iteration's
-// value and the next iteration must still run with a fresh one.
+// Pins the current implemented behavior, matching the README destructor
+// section: destructors run on scope end, `return`, `?`, `break`, and
+// `continue`, and per iteration in a loop body (`build_drops_to` and the
+// `destructors.z` `jumps` case). Each iteration owns a `Tracked`, so
+// `continue` drops the current iteration's value and the next iteration runs
+// with a fresh one.
 //
-// Verified passing 2026-10-11; no xfail in the harness, so this is golden.
-// A regression to the README behavior would drop only at loop end, merging
-// the three `drop` lines into one place after the loop.
+// Passing golden test. If drops regressed to running only at loop end, the
+// three `drop` lines would move after the loop instead of running per iteration.
 class Tracked {
     int id;
     Tracked(int v) { this.id = v; }
