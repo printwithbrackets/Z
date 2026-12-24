@@ -113,6 +113,10 @@ typedef struct {
     double dval;    /* T_F64 */
     char *text;     /* T_IDENT name, or decoded T_STRING bytes */
     int str_id;     /* T_STRING: index into the string table */
+    /* 1 when this token came from a file embedded in the compiler (the shipped
+     * standard library), rather than from a file the program supplied. A path
+     * cannot answer this because a user file can be named `lib/math.z` too. */
+    int is_stdlib;
 } Token;
 
 /* Human-readable token name, for error messages ("';'" vs "identifier"). */

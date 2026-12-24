@@ -1,0 +1,3 @@
+int helper() { return 1; }
+int helper() { return 2; }
+int main() { Console.WriteLog(helper()); return 0; }

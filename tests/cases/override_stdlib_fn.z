@@ -1,0 +1,8 @@
+// A user definition of the same name as a shipped standard-library function
+// replaces the library one rather than being reported as a duplicate.
+int factorial(int n) { return n + 41; }
+
+int main() {
+    Console.WriteLog(factorial(5));
+    return 0;
+}

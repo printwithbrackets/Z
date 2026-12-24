@@ -1,0 +1,1 @@
+function 'helper' is already defined at tests/errors/dup_import_a.z:1
